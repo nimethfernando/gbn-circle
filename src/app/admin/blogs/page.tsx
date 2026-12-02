@@ -19,6 +19,7 @@ import {
   Loader2,
   ExternalLink,
   KeyRound,
+  Sparkles,
 } from 'lucide-react';
 import ChangePasswordModal from '@/components/admin/ChangePasswordModal';
 
@@ -44,6 +45,8 @@ const CATEGORIES = [
   'Networking & Trust',
   'Global Expansion',
   'Cross-Border Trade',
+  'Leadership & Scaling',
+  'Capital & Investment',
   'Leadership',
   'Innovation',
   'Strategic Partnerships',
@@ -405,6 +408,12 @@ export default function AdminBlogsPage() {
           Blogs CMS
         </div>
         <Link
+          href="/admin/ai"
+          className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#f3d27a] hover:text-white bg-[#c5a059]/10 hover:bg-[#c5a059]/20 border border-[#c5a059]/30 rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5"
+        >
+          <Sparkles size={13} /> AI Studio
+        </Link>
+        <Link
           href="/admin/inquiries"
           className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-white rounded-lg transition-colors"
         >
@@ -484,13 +493,22 @@ export default function AdminBlogsPage() {
           </select>
         </div>
 
-        <button
-          onClick={handleOpenCreateModal}
-          className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#c5a059] to-[#d4af37] text-black font-bold uppercase text-xs tracking-wider rounded-lg transition-all hover:scale-105 flex items-center justify-center gap-2 shadow-lg shrink-0 cursor-pointer"
-        >
-          <Plus size={16} />
-          <span>Add New Blog Article</span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+          <Link
+            href="/admin/ai"
+            className="w-full sm:w-auto px-4 py-2.5 bg-slate-950 hover:bg-slate-800 border border-[#c5a059]/50 text-[#f3d27a] font-bold uppercase text-xs tracking-wider rounded-lg transition-all flex items-center justify-center gap-2 shadow shrink-0"
+          >
+            <Sparkles size={15} />
+            <span>Generate with AI</span>
+          </Link>
+          <button
+            onClick={handleOpenCreateModal}
+            className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#c5a059] to-[#d4af37] text-black font-bold uppercase text-xs tracking-wider rounded-lg transition-all hover:scale-105 flex items-center justify-center gap-2 shadow-lg shrink-0 cursor-pointer"
+          >
+            <Plus size={16} />
+            <span>Add New Blog Article</span>
+          </button>
+        </div>
       </div>
 
       {/* Blogs Table */}
@@ -532,6 +550,11 @@ export default function AdminBlogsPage() {
                             src={blog.image || '/vision-wide-Dafp-BMf.jpg'}
                             alt={blog.title}
                             fill
+                            unoptimized={
+                              (blog.image || '').startsWith('/api/uploads/') ||
+                              (blog.image || '').startsWith('/uploads/') ||
+                              (blog.image || '').startsWith('data:')
+                            }
                             onError={(e) => {
                               const target = e.currentTarget;
                               target.srcset = '';

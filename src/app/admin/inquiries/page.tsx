@@ -210,6 +210,12 @@ export default function AdminInquiriesPage() {
         >
           Blogs CMS
         </Link>
+        <Link
+          href="/admin/ai"
+          className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#f3d27a] hover:text-white bg-[#c5a059]/10 hover:bg-[#c5a059]/20 border border-[#c5a059]/30 rounded-lg transition-colors whitespace-nowrap"
+        >
+          ✨ AI Studio
+        </Link>
         <div className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-black bg-[#c5a059] rounded-lg shadow-md">
           Inquiries &amp; Leads
         </div>

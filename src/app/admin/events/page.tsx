@@ -541,6 +541,12 @@ export default function AdminEventsDashboard() {
           Blogs CMS
         </Link>
         <Link
+          href="/admin/ai"
+          className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#f3d27a] hover:text-white bg-[#c5a059]/10 hover:bg-[#c5a059]/20 border border-[#c5a059]/30 rounded-lg transition-colors whitespace-nowrap"
+        >
+          ✨ AI Studio
+        </Link>
+        <Link
           href="/admin/inquiries"
           className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-white rounded-lg transition-colors"
         >

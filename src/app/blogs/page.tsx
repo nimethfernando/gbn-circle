@@ -54,12 +54,18 @@ function BlogImage({
     setImgSrc(src || '/vision-wide-Dafp-BMf.jpg');
   }, [src]);
 
+  const isDynamicUpload =
+    imgSrc.startsWith('/api/uploads/') ||
+    imgSrc.startsWith('/uploads/') ||
+    imgSrc.startsWith('data:');
+
   return (
     <Image
       src={imgSrc}
       alt={alt}
       fill={fill}
       priority={priority}
+      unoptimized={isDynamicUpload}
       onError={() => setImgSrc('/vision-wide-Dafp-BMf.jpg')}
       className={className}
     />
@@ -228,6 +234,9 @@ const CATEGORIES = [
   'Cross-Border Trade',
   'Leadership & Scaling',
   'Capital & Investment',
+  'Leadership',
+  'Innovation',
+  'Strategic Partnerships',
 ];
 
 export default function BlogsPage() {

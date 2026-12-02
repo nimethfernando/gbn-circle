@@ -1,4 +1,5 @@
 # Create fresh deploy bundle for BigRock cPanel
+$ProgressPreference = 'SilentlyContinue'
 $bundleDir = "deploy-bundle"
 if (Test-Path $bundleDir) {
     Remove-Item -Recurse -Force $bundleDir -ErrorAction SilentlyContinue
