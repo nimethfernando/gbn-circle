@@ -29,7 +29,8 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: |
           mkdir -p hostinger-stage
-          cp -r src public prisma package.json package-lock.json next.config.mjs tsconfig.json postcss.config.mjs prisma.config.ts eslint.config.mjs hostinger-stage/
+          # Intentionally exclude Windows-generated package-lock.json so Hostinger Linux installs Linux native binaries (lightningcss, tailwindcss oxide)
+          cp -r src public prisma package.json next.config.mjs tsconfig.json postcss.config.mjs prisma.config.ts eslint.config.mjs hostinger-stage/
 
       - name: Install official Hostinger CLI
         if: steps.check.outputs.ready == 'true'

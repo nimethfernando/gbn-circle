@@ -11,7 +11,6 @@ $items = @(
     'public',
     'prisma',
     'package.json',
-    'package-lock.json',
     'next.config.mjs',
     'tsconfig.json',
     'postcss.config.mjs',
