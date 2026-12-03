@@ -13,7 +13,7 @@ $items = @(
     'package.json',
     'package-lock.json',
     'server.js',
-    'next.config.ts',
+    'next.config.mjs',
     'tsconfig.json',
     'postcss.config.mjs',
     'prisma.config.ts',
