@@ -56,6 +56,16 @@ export async function POST(req: NextRequest) {
       aspectRatio,
     });
 
+    // Auto-persist upgraded image model if fallback found a newer active model
+    if (result.modelUsed && result.modelUsed !== config.imageModel) {
+      await prisma.aiConfig
+        .update({
+          where: { id: 'default' },
+          data: { imageModel: result.modelUsed },
+        })
+        .catch(() => {});
+    }
+
     // If attaching directly to an existing AI blog draft message, update that message in DB
     if (messageId) {
       const existing = await prisma.aiChatMessage.findUnique({

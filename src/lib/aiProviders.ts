@@ -52,21 +52,22 @@ export const DEFAULT_MODELS: Record<
 > = {
   gemini: {
     text: [
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview',
+      'gemini-3-pro-preview',
       'gemini-2.5-flash',
       'gemini-2.5-pro',
-      'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
     ],
     image: [
-      'gemini-2.5-flash-image',
       'gemini-3.1-flash-image',
-      'gemini-3.1-flash-lite-image',
       'gemini-3-pro-image',
+      'gemini-3.1-flash-lite-image',
       'imagen-4.0-generate-001',
+      'gemini-2.5-flash-image',
       'imagen-3.0-generate-002',
     ],
-    defaultText: 'gemini-2.5-flash',
-    defaultImage: 'gemini-2.5-flash-image',
+    defaultText: 'gemini-3.5-flash-lite',
+    defaultImage: 'gemini-3.1-flash-image',
   },
   openai: {
     text: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
@@ -164,39 +165,49 @@ async function fetchGeminiModels(apiKey: string): Promise<{
         !lower.includes('embedding') &&
         !lower.includes('tts') &&
         !lower.includes('audio') &&
-        !lower.includes('robotics')
+        !lower.includes('robotics') &&
+        !lower.includes('veo') &&
+        !lower.includes('lyria') &&
+        !lower.includes('computer-use') &&
+        !lower.includes('deep-research')
       ) {
         textModels.push(rawName);
       }
     }
 
-    // Sort preferred models to top
-    const textPriority = [
-      'gemini-2.5-flash',
-      'gemini-2.5-pro',
-      'gemini-3',
-      'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
-    ];
-    textModels.sort((a, b) => {
-      const idxA = textPriority.findIndex((p) => a.startsWith(p));
-      const idxB = textPriority.findIndex((p) => b.startsWith(p));
-      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
-    });
+    // Score Gemini models dynamically so newest active versions (3.5+, 3.x, 4.x) always rank above deprecated 2.x models
+    const extractVersionScore = (name: string): number => {
+      const m = name.match(/(?:gemini|imagen)-(\d+)(?:\.(\d+))?/i);
+      if (!m) return 0;
+      return parseInt(m[1], 10) * 100 + parseInt(m[2] || '0', 10);
+    };
 
-    const imagePriority = [
-      'gemini-2.5-flash-image',
-      'gemini-3.1-flash-image',
-      'gemini-3-pro-image',
-      'gemini-3.1-flash-lite-image',
-      'imagen-4.0',
-      'imagen-3.0',
-    ];
-    imageModels.sort((a, b) => {
-      const idxA = imagePriority.findIndex((p) => a.startsWith(p));
-      const idxB = imagePriority.findIndex((p) => b.startsWith(p));
-      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
-    });
+    const scoreTextModel = (name: string): number => {
+      const lower = name.toLowerCase();
+      let score = extractVersionScore(lower) * 10;
+      // Prefer general-purpose flash / flash-lite / pro models
+      if (lower.includes('flash') && !lower.includes('lite')) score += 40;
+      else if (lower.includes('flash-lite')) score += 35;
+      else if (lower.includes('pro')) score += 30;
+      // Slightly prefer GA / non-dated aliases over dated snapshots or experimental tags
+      if (!/\d{3,4}$/.test(lower) && !lower.includes('-exp')) score += 10;
+      if (lower.includes('thinking') || lower.includes('exp')) score -= 15;
+      return score;
+    };
+
+    const scoreImageModel = (name: string): number => {
+      const lower = name.toLowerCase();
+      let score = extractVersionScore(lower) * 10;
+      if (lower.startsWith('gemini-') && lower.includes('image')) score += 50;
+      if (lower.includes('flash-image') && !lower.includes('lite')) score += 20;
+      else if (lower.includes('pro-image')) score += 15;
+      else if (lower.startsWith('imagen-')) score += 10;
+      if (!lower.includes('-exp')) score += 5;
+      return score;
+    };
+
+    textModels.sort((a, b) => scoreTextModel(b) - scoreTextModel(a));
+    imageModels.sort((a, b) => scoreImageModel(b) - scoreImageModel(a));
 
     return {
       ok: true,
@@ -658,15 +669,57 @@ ${prompt}`;
       return { ok: res.ok, status: res.status, json };
     };
 
+    const extractSuggestedModel = (errMsg?: string): string | null => {
+      if (!errMsg) return null;
+      const m = errMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
+      return m?.[1] || null;
+    };
+
+    const triedModels = new Set<string>([modelUsed]);
     let response = await callGemini(modelUsed);
 
-    // Smart fallback if the saved model is deprecated or unavailable for this key
-    if (!response.ok && (response.status === 404 || response.status === 400)) {
+    // Smart multi-model fallback if the saved model is deprecated, retired for new users, or unavailable
+    if (
+      !response.ok &&
+      (response.status === 404 ||
+        response.status === 400 ||
+        response.status === 403 ||
+        /no longer available|deprecated|not found|not supported/i.test(
+          response.json?.error?.message || ''
+        ))
+    ) {
+      const candidates: string[] = [];
+      const suggested = extractSuggestedModel(response.json?.error?.message);
+      if (suggested && !triedModels.has(suggested)) {
+        candidates.push(suggested);
+      }
+
       const discovery = await fetchGeminiModels(apiKey);
-      const fallbackModel = discovery.textModels.find((m) => m !== modelUsed);
-      if (fallbackModel) {
-        modelUsed = fallbackModel;
-        response = await callGemini(modelUsed);
+      for (const m of [...discovery.textModels, ...DEFAULT_MODELS.gemini.text]) {
+        if (m && !triedModels.has(m) && !candidates.includes(m)) {
+          candidates.push(m);
+        }
+      }
+
+      for (const candidate of candidates.slice(0, 6)) {
+        triedModels.add(candidate);
+        const attempt = await callGemini(candidate);
+        if (attempt.ok) {
+          modelUsed = candidate;
+          response = attempt;
+          break;
+        }
+        // If Google's error message on this candidate recommends another replacement, try it right away
+        const nextSuggested = extractSuggestedModel(attempt.json?.error?.message);
+        if (nextSuggested && !triedModels.has(nextSuggested)) {
+          triedModels.add(nextSuggested);
+          const suggestedAttempt = await callGemini(nextSuggested);
+          if (suggestedAttempt.ok) {
+            modelUsed = nextSuggested;
+            response = suggestedAttempt;
+            break;
+          }
+        }
       }
     }
 
@@ -1015,15 +1068,27 @@ export async function generateAiImage(params: {
     let result = await attemptGeminiModel(initialModel);
     let usedModel = initialModel;
 
-    // If configured model isn't found or unsupported, discover live available image models and retry
-    if (!result.ok && (result.status === 404 || result.status === 400 || result.status === 403)) {
+    // If configured model isn't found, retired, or unsupported, discover live available image models and retry
+    if (
+      !result.ok &&
+      (result.status === 404 ||
+        result.status === 400 ||
+        result.status === 403 ||
+        /no longer available|deprecated|not found|not supported/i.test(
+          result.error || ''
+        ))
+    ) {
+      const suggestedMatch = (result.error || '').match(
+        /use\s+models\/([a-zA-Z0-9._-]+)/i
+      );
       const discovery = await fetchGeminiModels(apiKey);
       const fallbackCandidates = [
+        ...(suggestedMatch?.[1] ? [suggestedMatch[1]] : []),
         ...discovery.imageModels,
         ...DEFAULT_MODELS.gemini.image,
-      ].filter((m) => !tried.has(m));
+      ].filter((m, idx, arr) => m && !tried.has(m) && arr.indexOf(m) === idx);
 
-      for (const candidate of fallbackCandidates.slice(0, 3)) {
+      for (const candidate of fallbackCandidates.slice(0, 5)) {
         tried.add(candidate);
         const attempt = await attemptGeminiModel(candidate);
         if (attempt.ok) {

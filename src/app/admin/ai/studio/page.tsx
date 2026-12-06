@@ -441,6 +441,18 @@ export default function AdminAiStudioPage() {
       if (newSessionId) {
         setActiveSessionId(newSessionId);
       }
+      if (json.activeConfig) {
+        setConfig((prev) =>
+          prev
+            ? {
+                ...prev,
+                textModel: json.activeConfig.textModel || prev.textModel,
+                imageModel: json.activeConfig.imageModel || prev.imageModel,
+              }
+            : prev
+        );
+      }
+
       if (json.session?.title) {
         setActiveSessionTitle(json.session.title);
       }

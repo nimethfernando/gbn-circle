@@ -87,16 +87,22 @@ const PROVIDERS: Array<{
 
 const FALLBACK_DEFAULTS: DefaultsMap = {
   gemini: {
-    text: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+    text: [
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview',
+      'gemini-3-pro-preview',
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+    ],
     image: [
-      'gemini-2.5-flash-image',
       'gemini-3.1-flash-image',
       'gemini-3-pro-image',
+      'gemini-3.1-flash-lite-image',
       'imagen-4.0-generate-001',
-      'imagen-3.0-generate-002',
+      'gemini-2.5-flash-image',
     ],
-    defaultText: 'gemini-2.5-flash',
-    defaultImage: 'gemini-2.5-flash-image',
+    defaultText: 'gemini-3.5-flash-lite',
+    defaultImage: 'gemini-3.1-flash-image',
   },
   openai: {
     text: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
@@ -126,8 +132,8 @@ function AdminAiSetupContent() {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState('https://openrouter.ai/api/v1');
-  const [textModel, setTextModel] = useState('gemini-2.5-flash');
-  const [imageModel, setImageModel] = useState('gemini-2.5-flash-image');
+  const [textModel, setTextModel] = useState('gemini-3.5-flash-lite');
+  const [imageModel, setImageModel] = useState('gemini-3.1-flash-image');
 
   const [availableTextModels, setAvailableTextModels] = useState<string[]>(
     FALLBACK_DEFAULTS.gemini.text

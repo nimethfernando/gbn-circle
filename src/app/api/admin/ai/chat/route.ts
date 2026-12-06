@@ -81,6 +81,7 @@ export async function POST(req: NextRequest) {
         })
       : null;
 
+    let createdNewSession = false;
     if (!session) {
       const autoTitle =
         prompt.length > 60 ? `${prompt.slice(0, 57)}...` : prompt;
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest) {
         },
       });
       session = { ...created, messages: [] };
+      createdNewSession = true;
     }
 
     // Extract prior chat history + latest generated blog draft for multi-turn refinement
@@ -139,6 +141,8 @@ export async function POST(req: NextRequest) {
     let generatedImageUrl: string | null = null;
     let imageWarning: string | null = null;
     let modelUsed = config.textModel;
+    let effectiveTextModel = config.textModel;
+    let effectiveImageModel = config.imageModel;
 
     try {
       if (mode === 'image') {
@@ -152,6 +156,7 @@ export async function POST(req: NextRequest) {
         });
         generatedImageUrl = imgResult.imageUrl;
         modelUsed = imgResult.modelUsed;
+        effectiveImageModel = imgResult.modelUsed;
         assistantContent =
           imgResult.caption ||
           `Generated a high-resolution ${aspectRatio} image using ${imgResult.modelUsed}. You can download it, copy its URL, or attach it as a cover image for any blog draft.`;
@@ -172,6 +177,7 @@ export async function POST(req: NextRequest) {
         assistantContent = textResult.assistantReply;
         generatedBlog = textResult.blog;
         modelUsed = textResult.modelUsed;
+        effectiveTextModel = textResult.modelUsed;
 
         // If blog mode + auto-generate cover image enabled
         if (mode === 'blog' && generatedBlog && autoGenerateImage) {
@@ -189,6 +195,7 @@ export async function POST(req: NextRequest) {
             });
             generatedImageUrl = imgResult.imageUrl;
             generatedBlog.image = imgResult.imageUrl;
+            effectiveImageModel = imgResult.modelUsed;
           } catch (imgErr) {
             imageWarning =
               imgErr instanceof Error
@@ -198,9 +205,11 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch (providerErr) {
-      // Save error note in assistant turn or roll back? Better to return error cleanly & remove orphaned user msg if desired,
-      // OR keep user msg? Let's remove the failed user message so the admin can tweak and resend without cluttering history.
+      // Remove orphaned user message (and empty brand-new session) so history stays clean on errors
       await prisma.aiChatMessage.delete({ where: { id: userMessage.id } }).catch(() => {});
+      if (createdNewSession) {
+        await prisma.aiChatSession.delete({ where: { id: session.id } }).catch(() => {});
+      }
       const message =
         providerErr instanceof Error
           ? providerErr.message
@@ -209,6 +218,22 @@ export async function POST(req: NextRequest) {
         { success: false, message },
         { status: 502 }
       );
+    }
+
+    // Auto-persist upgraded fallback model in AiConfig so future requests skip deprecated models immediately
+    if (
+      effectiveTextModel !== config.textModel ||
+      effectiveImageModel !== config.imageModel
+    ) {
+      await prisma.aiConfig
+        .update({
+          where: { id: 'default' },
+          data: {
+            textModel: effectiveTextModel,
+            imageModel: effectiveImageModel,
+          },
+        })
+        .catch(() => {});
     }
 
     // Save assistant response to chat history
@@ -241,6 +266,10 @@ export async function POST(req: NextRequest) {
       success: true,
       warning: imageWarning,
       modelUsed,
+      activeConfig: {
+        textModel: effectiveTextModel,
+        imageModel: effectiveImageModel,
+      },
       session: {
         id: session.id,
         title: updatedTitle,
