@@ -167,7 +167,7 @@ function formatRelativeTime(dateStr: string): string {
 
 export default function AdminAiStudioPage() {
   const router = useRouter();
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [initializing, setInitializing] = useState(true);
   const [config, setConfig] = useState<StoredConfig | null>(null);
@@ -229,7 +229,13 @@ export default function AdminAiStudioPage() {
 
   const scrollToBottom = useCallback(() => {
     setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const container = messagesContainerRef.current;
+      if (container) {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: 'smooth',
+        });
+      }
     }, 80);
   }, []);
 
@@ -930,24 +936,25 @@ export default function AdminAiStudioPage() {
         </div>
       )}
 
+      {/* Mobile History Drawer Toggle (outside grid so it never stretches vertically) */}
+      <div className="lg:hidden mb-3 flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-xl px-4 py-2.5">
+        <button
+          onClick={() => setMobileHistoryOpen((v) => !v)}
+          className="flex items-center gap-2 text-xs font-bold text-slate-200"
+        >
+          <Menu size={16} className="text-[#c5a059]" />
+          Chat History ({sessions.length})
+        </button>
+        <button
+          onClick={handleStartNewChat}
+          className="px-3 py-1.5 bg-[#c5a059] text-black rounded-lg text-[11px] font-bold flex items-center gap-1"
+        >
+          <Plus size={13} /> New Chat
+        </button>
+      </div>
+
       {/* Main Studio Shell: Left Chat History + Right Workspace */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[680px]">
-        {/* Mobile History Drawer Toggle */}
-        <div className="lg:hidden flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-xl px-4 py-2.5">
-          <button
-            onClick={() => setMobileHistoryOpen((v) => !v)}
-            className="flex items-center gap-2 text-xs font-bold text-slate-200"
-          >
-            <Menu size={16} className="text-[#c5a059]" />
-            Chat History ({sessions.length})
-          </button>
-          <button
-            onClick={handleStartNewChat}
-            className="px-3 py-1.5 bg-[#c5a059] text-black rounded-lg text-[11px] font-bold flex items-center gap-1"
-          >
-            <Plus size={13} /> New Chat
-          </button>
-        </div>
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[620px]">
 
         {/* Left Sidebar — Persistent Chat History */}
         <aside
@@ -1118,7 +1125,10 @@ export default function AdminAiStudioPage() {
           </div>
 
           {/* Messages Scroll Area */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+          <div
+            ref={messagesContainerRef}
+            className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5"
+          >
             {loadingSession ? (
               <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-400">
                 <Loader2 size={26} className="animate-spin text-[#c5a059]" />
@@ -1532,7 +1542,6 @@ export default function AdminAiStudioPage() {
               </div>
             )}
 
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Bottom Composer Dock */}
