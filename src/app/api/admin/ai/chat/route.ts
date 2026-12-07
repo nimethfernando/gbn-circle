@@ -61,6 +61,11 @@ export async function POST(req: NextRequest) {
       typeof body.category === 'string' ? body.category.trim() : undefined;
     const preferredAuthor =
       typeof body.authorName === 'string' ? body.authorName.trim() : undefined;
+    const attachedCoverImage =
+      typeof body.attachedCoverImage === 'string' &&
+      body.attachedCoverImage.trim()
+        ? body.attachedCoverImage.trim()
+        : null;
 
     if (!prompt) {
       return NextResponse.json(
@@ -178,6 +183,17 @@ export async function POST(req: NextRequest) {
         generatedBlog = textResult.blog;
         modelUsed = textResult.modelUsed;
         effectiveTextModel = textResult.modelUsed;
+
+        // If admin pre-uploaded/attached a cover image, attach it to the generated blog draft
+        if (
+          mode === 'blog' &&
+          generatedBlog &&
+          attachedCoverImage &&
+          !autoGenerateImage
+        ) {
+          generatedImageUrl = attachedCoverImage;
+          generatedBlog.image = attachedCoverImage;
+        }
 
         // If blog mode + auto-generate cover image enabled
         if (mode === 'blog' && generatedBlog && autoGenerateImage) {

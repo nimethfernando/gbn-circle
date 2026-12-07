@@ -33,6 +33,7 @@ import {
   Maximize2,
   SendHorizontal,
   Star,
+  Upload,
 } from 'lucide-react';
 import ChangePasswordModal from '@/components/admin/ChangePasswordModal';
 
@@ -199,6 +200,8 @@ export default function AdminAiStudioPage() {
   // Per-message actions state
   const [expandedDraftIds, setExpandedDraftIds] = useState<Record<string, boolean>>({});
   const [generatingImgForMsg, setGeneratingImgForMsg] = useState<string | null>(null);
+  const [uploadingImgForMsg, setUploadingImgForMsg] = useState<string | null>(null);
+  const [uploadingComposerCover, setUploadingComposerCover] = useState(false);
   const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -207,6 +210,7 @@ export default function AdminAiStudioPage() {
   const [editModal, setEditModal] = useState<EditBlogModalState | null>(null);
   const [modalSaving, setModalSaving] = useState(false);
   const [modalGeneratingImg, setModalGeneratingImg] = useState(false);
+  const [modalUploadingImg, setModalUploadingImg] = useState(false);
 
   // Toast / banner feedback
   const [toast, setToast] = useState<{
@@ -419,6 +423,7 @@ export default function AdminAiStudioPage() {
           mode,
           prompt: cleanPrompt,
           autoGenerateImage: mode === 'blog' ? autoGenerateImage : false,
+          attachedCoverImage: mode === 'blog' ? attachedCoverImage : null,
           aspectRatio,
           category: selectedCategory,
         }),
@@ -464,15 +469,12 @@ export default function AdminAiStudioPage() {
       }
 
       const savedAssistant: ChatMessageItem = json.assistantMessage;
-      // If user pre-attached a generated cover image for this blog, attach it client-side
-      if (
-        mode === 'blog' &&
-        attachedCoverImage &&
-        savedAssistant.generatedBlog &&
-        !savedAssistant.generatedBlog.image
-      ) {
-        savedAssistant.generatedBlog.image = attachedCoverImage;
-        savedAssistant.generatedImage = attachedCoverImage;
+      // Clear pre-attached cover image once applied to the generated blog draft
+      if (mode === 'blog' && attachedCoverImage) {
+        if (savedAssistant.generatedBlog && !savedAssistant.generatedBlog.image) {
+          savedAssistant.generatedBlog.image = attachedCoverImage;
+          savedAssistant.generatedImage = attachedCoverImage;
+        }
         setAttachedCoverImage(null);
       }
 
@@ -539,6 +541,110 @@ export default function AdminAiStudioPage() {
       showToast('error', 'Network error while generating AI cover image.');
     } finally {
       setGeneratingImgForMsg(null);
+    }
+  };
+
+  const handleUploadCoverImage = async (
+    file: File | null,
+    options: { target: 'card' | 'composer' | 'modal'; messageId?: string }
+  ) => {
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast('error', 'Please select a valid image file (JPG, PNG, WEBP, GIF, or SVG).');
+      return;
+    }
+
+    if (file.size > 12 * 1024 * 1024) {
+      showToast('error', 'Image exceeds the 12 MB limit. Please upload a smaller image.');
+      return;
+    }
+
+    if (options.target === 'card' && options.messageId) {
+      setUploadingImgForMsg(options.messageId);
+    } else if (options.target === 'composer') {
+      setUploadingComposerCover(true);
+    } else if (options.target === 'modal') {
+      setModalUploadingImg(true);
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (options.messageId) {
+        formData.append('messageId', options.messageId);
+      }
+
+      const res = await fetch('/api/admin/ai/upload-image', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (res.status === 401) {
+        router.push('/admin/login');
+        return;
+      }
+
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.imageUrl) {
+        showToast('error', json.message || 'Failed to upload cover image.');
+        return;
+      }
+
+      const uploadedUrl = json.imageUrl as string;
+
+      if (options.target === 'composer') {
+        setAttachedCoverImage(uploadedUrl);
+        setAutoGenerateImage(false);
+        showToast(
+          'success',
+          'Cover image uploaded! It will automatically attach to your next generated blog.'
+        );
+      } else if (options.target === 'card' && options.messageId) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === options.messageId
+              ? {
+                  ...m,
+                  generatedImage: uploadedUrl,
+                  generatedBlog: m.generatedBlog
+                    ? { ...m.generatedBlog, image: uploadedUrl }
+                    : null,
+                }
+              : m
+          )
+        );
+        showToast('success', 'Cover image uploaded and saved to this blog draft!');
+        await fetchSessions();
+      } else if (options.target === 'modal') {
+        setEditModal((prev) => (prev ? { ...prev, image: uploadedUrl } : null));
+        if (options.messageId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === options.messageId
+                ? {
+                    ...m,
+                    generatedImage: uploadedUrl,
+                    generatedBlog: m.generatedBlog
+                      ? { ...m.generatedBlog, image: uploadedUrl }
+                      : null,
+                  }
+                : m
+            )
+          );
+        }
+        showToast('success', 'Cover image uploaded! Ready to publish.');
+      }
+    } catch {
+      showToast('error', 'Network error while uploading cover image.');
+    } finally {
+      if (options.target === 'card') {
+        setUploadingImgForMsg(null);
+      } else if (options.target === 'composer') {
+        setUploadingComposerCover(false);
+      } else if (options.target === 'modal') {
+        setModalUploadingImg(false);
+      }
     }
   };
 
@@ -1274,6 +1380,32 @@ export default function AdminAiStudioPage() {
                                   >
                                     <Download size={13} />
                                   </a>
+                                  <label
+                                    className={`px-2.5 py-1.5 rounded-lg bg-black/75 hover:bg-black text-white border border-white/25 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                                      uploadingImgForMsg === msg.id ? 'opacity-50 pointer-events-none' : ''
+                                    }`}
+                                    title="Upload your own cover image"
+                                  >
+                                    {uploadingImgForMsg === msg.id ? (
+                                      <Loader2 size={12} className="animate-spin" />
+                                    ) : (
+                                      <Upload size={12} />
+                                    )}
+                                    Upload Image
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0] || null;
+                                        e.target.value = '';
+                                        handleUploadCoverImage(file, {
+                                          target: 'card',
+                                          messageId: msg.id,
+                                        });
+                                      }}
+                                    />
+                                  </label>
                                   <button
                                     onClick={() => handleGenerateCoverForDraft(msg)}
                                     disabled={generatingImgForMsg === msg.id}
@@ -1292,28 +1424,60 @@ export default function AdminAiStudioPage() {
                               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-950 via-[#0d1429] to-slate-950">
                                 <ImageIcon size={32} className="text-[#c5a059]/60 mb-2" />
                                 <p className="text-xs font-semibold text-slate-300">
-                                  No AI cover image generated yet
+                                  No cover image attached yet
                                 </p>
                                 <p className="text-[11px] text-slate-500 mt-1 max-w-md line-clamp-2">
-                                  {blog.imagePrompt}
+                                  Upload your own image directly or generate one with AI.
                                 </p>
-                                <button
-                                  onClick={() => handleGenerateCoverForDraft(msg)}
-                                  disabled={generatingImgForMsg === msg.id}
-                                  className="mt-3 px-4 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-xs rounded-lg flex items-center gap-1.5 transition shadow disabled:opacity-50"
-                                >
-                                  {generatingImgForMsg === msg.id ? (
-                                    <>
-                                      <Loader2 size={13} className="animate-spin" />
-                                      Generating AI Cover...
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Wand2 size={13} />
-                                      Generate AI Cover Image
-                                    </>
-                                  )}
-                                </button>
+                                <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
+                                  <label
+                                    className={`px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-[#c5a059]/50 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition shadow cursor-pointer ${
+                                      uploadingImgForMsg === msg.id ? 'opacity-50 pointer-events-none' : ''
+                                    }`}
+                                  >
+                                    {uploadingImgForMsg === msg.id ? (
+                                      <>
+                                        <Loader2 size={13} className="animate-spin text-[#c5a059]" />
+                                        Uploading...
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Upload size={13} className="text-[#c5a059]" />
+                                        Upload Cover Image
+                                      </>
+                                    )}
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0] || null;
+                                        e.target.value = '';
+                                        handleUploadCoverImage(file, {
+                                          target: 'card',
+                                          messageId: msg.id,
+                                        });
+                                      }}
+                                    />
+                                  </label>
+                                  <button
+                                    onClick={() => handleGenerateCoverForDraft(msg)}
+                                    disabled={generatingImgForMsg === msg.id}
+                                    className="px-4 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-xs rounded-lg flex items-center gap-1.5 transition shadow disabled:opacity-50"
+                                  >
+                                    {generatingImgForMsg === msg.id ? (
+                                      <>
+                                        <Loader2 size={13} className="animate-spin" />
+                                        Generating AI Cover...
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Wand2 size={13} />
+                                        Generate AI Cover Image
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
                               </div>
                             )}
 
@@ -1410,6 +1574,31 @@ export default function AdminAiStudioPage() {
                                   <Edit2 size={13} className="text-[#c5a059]" />
                                   Edit Before Publishing
                                 </button>
+                                <label
+                                  className={`px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-[#c5a059]/50 text-slate-200 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                                    uploadingImgForMsg === msg.id ? 'opacity-50 pointer-events-none' : ''
+                                  }`}
+                                >
+                                  {uploadingImgForMsg === msg.id ? (
+                                    <Loader2 size={13} className="animate-spin text-[#c5a059]" />
+                                  ) : (
+                                    <Upload size={13} className="text-[#c5a059]" />
+                                  )}
+                                  {coverImg ? 'Replace Cover' : 'Upload Cover'}
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0] || null;
+                                      e.target.value = '';
+                                      handleUploadCoverImage(file, {
+                                        target: 'card',
+                                        messageId: msg.id,
+                                      });
+                                    }}
+                                  />
+                                </label>
                                 {!coverImg && (
                                   <button
                                     onClick={() => handleGenerateCoverForDraft(msg)}
@@ -1557,7 +1746,7 @@ export default function AdminAiStudioPage() {
                     className="w-10 h-7 rounded object-cover border border-emerald-500/40"
                   />
                   <span className="text-emerald-200 font-medium">
-                    AI image attached — will be applied as cover for the next blog draft.
+                    Cover image attached — will be applied as cover for the next blog draft.
                   </span>
                 </div>
                 <button
@@ -1622,6 +1811,29 @@ export default function AdminAiStudioPage() {
                       </option>
                     ))}
                   </select>
+                  <label
+                    className={`px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-[#c5a059]/60 text-slate-200 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                      uploadingComposerCover ? 'opacity-50 pointer-events-none' : ''
+                    }`}
+                    title="Upload a cover image from your computer to attach to the next blog"
+                  >
+                    {uploadingComposerCover ? (
+                      <Loader2 size={12} className="animate-spin text-[#c5a059]" />
+                    ) : (
+                      <Upload size={12} className="text-[#c5a059]" />
+                    )}
+                    <span>{uploadingComposerCover ? 'Uploading...' : 'Upload Cover'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        handleUploadCoverImage(file, { target: 'composer' });
+                      }}
+                    />
+                  </label>
                   <label className="flex items-center gap-2 cursor-pointer text-slate-300 select-none">
                     <input
                       type="checkbox"
@@ -1797,25 +2009,52 @@ export default function AdminAiStudioPage() {
                 </div>
               </div>
 
-              {/* Cover Image + Regenerate inside modal */}
+              {/* Cover Image + Upload / Regenerate inside modal */}
               <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-slate-300 font-semibold">
                     Blog Cover Image
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleModalGenerateImage}
-                    disabled={modalGeneratingImg}
-                    className="px-3 py-1.5 rounded-lg bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-[11px] flex items-center gap-1.5 transition disabled:opacity-50"
-                  >
-                    {modalGeneratingImg ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <Wand2 size={12} />
-                    )}
-                    {modalGeneratingImg ? 'Generating...' : 'Generate New AI Image'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      className={`px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-[#c5a059]/50 text-white font-bold text-[11px] flex items-center gap-1.5 transition cursor-pointer ${
+                        modalUploadingImg ? 'opacity-50 pointer-events-none' : ''
+                      }`}
+                    >
+                      {modalUploadingImg ? (
+                        <Loader2 size={12} className="animate-spin text-[#c5a059]" />
+                      ) : (
+                        <Upload size={12} className="text-[#c5a059]" />
+                      )}
+                      {modalUploadingImg ? 'Uploading...' : 'Upload Image'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = '';
+                          handleUploadCoverImage(file, {
+                            target: 'modal',
+                            messageId: editModal.messageId,
+                          });
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleModalGenerateImage}
+                      disabled={modalGeneratingImg}
+                      className="px-3 py-1.5 rounded-lg bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-[11px] flex items-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      {modalGeneratingImg ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Wand2 size={12} />
+                      )}
+                      {modalGeneratingImg ? 'Generating...' : 'Generate New AI Image'}
+                    </button>
+                  </div>
                 </div>
 
                 {editModal.image && (
