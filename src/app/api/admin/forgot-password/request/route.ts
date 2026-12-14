@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
               </p>
 
               <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #1e293b; color: #64748b; font-size: 11px; text-align: center;">
-                &copy; ${new Date().getFullYear()} GBN Circle &mdash; Security &amp; Access Control
+                &copy; 2027 GBN Circle &mdash; Security &amp; Access Control
               </div>
             </div>
           `,

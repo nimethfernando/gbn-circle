@@ -34,7 +34,7 @@ export default function Footer({
     brochureBtnText = "Download Brochure",
 }: FooterProps) {
     const { t } = useLanguage();
-    const currentYear = new Date().getFullYear();
+    const copyrightYear = 2027;
 
     const navLinks = [
         { name: t.nav.home, href: "/" },
@@ -178,7 +178,7 @@ export default function Footer({
 
                 {/* Bottom */}
                 <div className="pt-8 border-t border-slate-200 dark:border-white/10 flex flex-col md:flex-row justify-between items-center text-sm text-slate-700 dark:text-gray-500 font-medium">
-                    <p>© {currentYear} GBN Circle. {t.footer.rights}</p>
+                    <p>© {copyrightYear} GBN Circle. {t.footer.rights}</p>
                     <p className="mt-2 md:mt-0">A Ditya Group Initiative</p>
                 </div>
             </div>

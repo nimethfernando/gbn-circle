@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
                   If you have any urgent queries, feel free to reply directly to this email or reach us at <a href="mailto:gbncircle@gmail.com" style="color: #c5a059;">gbncircle@gmail.com</a>.
                 </p>
                 <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #1e293b; color: #64748b; font-size: 11px; text-align: center;">
-                  &copy; ${new Date().getFullYear()} GBN Circle &mdash; Global Business Network. All rights reserved.
+                  &copy; 2027 GBN Circle &mdash; Global Business Network. All rights reserved.
                 </div>
               </div>
             `,

@@ -127,7 +127,7 @@ export async function POST(
               <!-- Footer -->
               <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #1e293b; text-align: center; color: #64748b; font-size: 12px;">
                 <p style="margin: 0 0 6px 0;">Support Desk: <a href="mailto:gbncircle@gmail.com" style="color: #c5a059; text-decoration: none;">gbncircle@gmail.com</a></p>
-                <p style="margin: 0;">&copy; ${new Date().getFullYear()} GBN Circle &mdash; Global Business Network. All rights reserved.</p>
+                <p style="margin: 0;">&copy; 2027 GBN Circle &mdash; Global Business Network. All rights reserved.</p>
               </div>
             </div>
           `,
