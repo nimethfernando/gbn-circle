@@ -38,12 +38,28 @@ export async function GET(request: NextRequest) {
       ];
     }
 
+    const legacyImageMap: Record<string, string> = {
+      '/images/hero-banner-clean.jpg': '/vision-wide-Dafp-BMf.jpg',
+      '/images/vision-wide.jpg': '/vision-wide-Dafp-BMf.jpg',
+      '/images/core-values-modern.jpg': '/event-global-CKOLaEg2 (1).jpg',
+      '/images/event-global.jpg': '/event-global-CKOLaEg2 (1).jpg',
+      '/images/blog-bay-leaf.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+      '/images/event-networking.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+      '/images/why-choose-modern.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+      '/images/event-leadership.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+    };
+
     const blogs = await prisma.blog.findMany({
       where,
       orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
     });
 
-    return NextResponse.json({ success: true, data: blogs });
+    const normalizedBlogs = blogs.map((b) => ({
+      ...b,
+      image: legacyImageMap[(b.image || '').trim()] || b.image,
+    }));
+
+    return NextResponse.json({ success: true, data: normalizedBlogs });
   } catch (error) {
     console.error('Error fetching admin blogs:', error);
     return NextResponse.json(

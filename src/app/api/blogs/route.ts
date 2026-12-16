@@ -61,18 +61,23 @@ export async function GET(request: NextRequest) {
         .map((p) => p.trim())
         .filter(Boolean);
 
-      // Resolve safe image
+      // Resolve safe image (normalize legacy broken /images/* paths to actual public assets)
+      const legacyImageMap: Record<string, string> = {
+        '/images/hero-banner-clean.jpg': '/vision-wide-Dafp-BMf.jpg',
+        '/images/vision-wide.jpg': '/vision-wide-Dafp-BMf.jpg',
+        '/images/core-values-modern.jpg': '/event-global-CKOLaEg2 (1).jpg',
+        '/images/event-global.jpg': '/event-global-CKOLaEg2 (1).jpg',
+        '/images/blog-bay-leaf.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+        '/images/event-networking.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+        '/images/why-choose-modern.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+        '/images/event-leadership.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+      };
+
       let safeImage = (blog.image || '').trim();
       if (!safeImage) {
         safeImage = fallbackImages[idx % fallbackImages.length];
-      } else if (safeImage === '/images/hero-banner-clean.jpg') {
-        safeImage = '/vision-wide-Dafp-BMf.jpg';
-      } else if (safeImage === '/images/core-values-modern.jpg') {
-        safeImage = '/event-global-CKOLaEg2 (1).jpg';
-      } else if (safeImage === '/images/blog-bay-leaf.jpg') {
-        safeImage = '/event-networking-BdmXOEy2 (1).jpg';
-      } else if (safeImage === '/images/why-choose-modern.jpg') {
-        safeImage = '/event-leadership-C1eE1_9Q (1).jpg';
+      } else if (legacyImageMap[safeImage]) {
+        safeImage = legacyImageMap[safeImage];
       }
 
       return {

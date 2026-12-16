@@ -161,7 +161,9 @@ export async function POST(req: NextRequest) {
         });
         generatedImageUrl = imgResult.imageUrl;
         modelUsed = imgResult.modelUsed;
-        effectiveImageModel = imgResult.modelUsed;
+        if (!imgResult.usedFallback) {
+          effectiveImageModel = imgResult.modelUsed;
+        }
         assistantContent =
           imgResult.caption ||
           `Generated a high-resolution ${aspectRatio} image using ${imgResult.modelUsed}. You can download it, copy its URL, or attach it as a cover image for any blog draft.`;
@@ -200,7 +202,7 @@ export async function POST(req: NextRequest) {
           try {
             const coverPrompt =
               generatedBlog.imagePrompt ||
-              `Luxury executive editorial cover illustration for an article titled "${generatedBlog.title}", modern dark navy and warm gold lighting, photorealistic, no text`;
+              `Cinematic editorial photograph visually illustrating "${generatedBlog.title}" (${generatedBlog.category}): ${generatedBlog.excerpt.slice(0, 140)}, full-bleed, photorealistic, no text`;
             const imgResult = await generateAiImage({
               provider: config.provider,
               apiKey: config.apiKey,
@@ -211,7 +213,9 @@ export async function POST(req: NextRequest) {
             });
             generatedImageUrl = imgResult.imageUrl;
             generatedBlog.image = imgResult.imageUrl;
-            effectiveImageModel = imgResult.modelUsed;
+            if (!imgResult.usedFallback) {
+              effectiveImageModel = imgResult.modelUsed;
+            }
           } catch (imgErr) {
             imageWarning =
               imgErr instanceof Error

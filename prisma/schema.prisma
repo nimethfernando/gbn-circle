@@ -153,3 +153,11 @@ model AiChatMessage {
 
   @@index([sessionId])
 }
+
+model MediaAsset {
+  filename  String   @id
+  mimeType  String
+  data      String   @db.LongText
+  createdAt DateTime @default(now())
+}
+

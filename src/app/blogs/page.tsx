@@ -35,29 +35,56 @@ interface Article {
   takeaways: string[];
 }
 
+const FALLBACK_BLOG_IMAGES = [
+  '/vision-wide-Dafp-BMf.jpg',
+  '/event-global-CKOLaEg2 (1).jpg',
+  '/event-networking-BdmXOEy2 (1).jpg',
+  '/event-leadership-C1eE1_9Q (1).jpg',
+  '/event-leadership-C1eE1_9Q.jpg',
+];
+
+const LEGACY_BLOG_IMAGE_MAP: Record<string, string> = {
+  '/images/hero-banner-clean.jpg': '/vision-wide-Dafp-BMf.jpg',
+  '/images/vision-wide.jpg': '/vision-wide-Dafp-BMf.jpg',
+  '/images/core-values-modern.jpg': '/event-global-CKOLaEg2 (1).jpg',
+  '/images/event-global.jpg': '/event-global-CKOLaEg2 (1).jpg',
+  '/images/blog-bay-leaf.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+  '/images/event-networking.jpg': '/event-networking-BdmXOEy2 (1).jpg',
+  '/images/why-choose-modern.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+  '/images/event-leadership.jpg': '/event-leadership-C1eE1_9Q (1).jpg',
+};
+
 function BlogImage({
   src,
+  fallbackSrc = '/vision-wide-Dafp-BMf.jpg',
   alt,
   className,
   fill,
   priority,
 }: {
   src: string;
+  fallbackSrc?: string;
   alt: string;
   className?: string;
   fill?: boolean;
   priority?: boolean;
 }) {
-  const [imgSrc, setImgSrc] = useState(src || '/vision-wide-Dafp-BMf.jpg');
+  const [fallbackOverride, setFallbackOverride] = useState<{
+    forSrc: string;
+    url: string;
+  } | null>(null);
 
-  useEffect(() => {
-    setImgSrc(src || '/vision-wide-Dafp-BMf.jpg');
-  }, [src]);
+  const imgSrc =
+    fallbackOverride && fallbackOverride.forSrc === src
+      ? fallbackOverride.url
+      : src || fallbackSrc;
 
   const isDynamicUpload =
     imgSrc.startsWith('/api/uploads/') ||
     imgSrc.startsWith('/uploads/') ||
-    imgSrc.startsWith('data:');
+    imgSrc.startsWith('data:') ||
+    imgSrc.startsWith('http://') ||
+    imgSrc.startsWith('https://');
 
   return (
     <Image
@@ -66,7 +93,13 @@ function BlogImage({
       fill={fill}
       priority={priority}
       unoptimized={isDynamicUpload}
-      onError={() => setImgSrc('/vision-wide-Dafp-BMf.jpg')}
+      onError={() => {
+        if (imgSrc !== fallbackSrc) {
+          setFallbackOverride({ forSrc: src, url: fallbackSrc });
+        } else if (imgSrc !== '/vision-wide-Dafp-BMf.jpg') {
+          setFallbackOverride({ forSrc: src, url: '/vision-wide-Dafp-BMf.jpg' });
+        }
+      }}
       className={className}
     />
   );
@@ -253,15 +286,25 @@ export default function BlogsPage() {
         const res = await fetch('/api/blogs');
         const json = await res.json();
         if (json.success && json.data && json.data.length > 0) {
-          const fallbackImages = [
-            '/vision-wide-Dafp-BMf.jpg',
-            '/event-global-CKOLaEg2 (1).jpg',
-            '/event-networking-BdmXOEy2 (1).jpg',
-            '/event-leadership-C1eE1_9Q (1).jpg',
-            '/event-leadership-C1eE1_9Q.jpg',
-          ];
+          interface ApiBlogRecord {
+            id: string;
+            slug: string;
+            title: string;
+            excerpt: string;
+            category: string;
+            readTime?: string;
+            date?: string;
+            createdAt?: string;
+            authorName?: string;
+            authorRole?: string;
+            image?: string;
+            featured?: boolean;
+            content: string;
+            contentParagraphs?: string[];
+            takeaways?: string[];
+          }
 
-          const mapped: Article[] = json.data.map((b: any, idx: number) => {
+          const mapped: Article[] = (json.data as ApiBlogRecord[]).map((b, idx) => {
             const rawDate = b.date || b.createdAt;
             const parsedDate = rawDate ? new Date(rawDate) : null;
             const safeDate =
@@ -275,15 +318,9 @@ export default function BlogsPage() {
 
             let safeImage = (b.image || '').trim();
             if (!safeImage) {
-              safeImage = fallbackImages[idx % fallbackImages.length];
-            } else if (safeImage === '/images/hero-banner-clean.jpg') {
-              safeImage = '/vision-wide-Dafp-BMf.jpg';
-            } else if (safeImage === '/images/core-values-modern.jpg') {
-              safeImage = '/event-global-CKOLaEg2 (1).jpg';
-            } else if (safeImage === '/images/blog-bay-leaf.jpg') {
-              safeImage = '/event-networking-BdmXOEy2 (1).jpg';
-            } else if (safeImage === '/images/why-choose-modern.jpg') {
-              safeImage = '/event-leadership-C1eE1_9Q (1).jpg';
+              safeImage = FALLBACK_BLOG_IMAGES[idx % FALLBACK_BLOG_IMAGES.length];
+            } else if (LEGACY_BLOG_IMAGE_MAP[safeImage]) {
+              safeImage = LEGACY_BLOG_IMAGE_MAP[safeImage];
             }
 
             return {
@@ -481,7 +518,7 @@ export default function BlogsPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredArticles.map((art) => (
+            {filteredArticles.map((art, idx) => (
               <div
                 key={art.id}
                 className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 hover:border-[#c5a059]/60 dark:hover:border-[#c5a059]/40 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-300 group shadow-sm hover:shadow-md dark:shadow-lg dark:hover:shadow-[#c5a059]/5 h-full"
@@ -490,6 +527,7 @@ export default function BlogsPage() {
                   <div className="relative h-48 w-full bg-slate-100 dark:bg-slate-950 overflow-hidden shrink-0">
                     <BlogImage
                       src={art.image}
+                      fallbackSrc={FALLBACK_BLOG_IMAGES[idx % FALLBACK_BLOG_IMAGES.length]}
                       alt={art.title}
                       fill
                       className="object-cover group-hover:scale-105 transition-transform duration-500"

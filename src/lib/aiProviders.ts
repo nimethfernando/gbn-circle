@@ -1,5 +1,4 @@
-import fs from 'fs/promises';
-import path from 'path';
+import { persistMediaAsset } from '@/lib/mediaStorage';
 
 export type AiProviderType = 'gemini' | 'openai' | 'custom';
 export type AiChatMode = 'blog' | 'image' | 'chat';
@@ -416,7 +415,7 @@ You MUST return ONLY a valid JSON object matching this exact structure:
     "readTime": "e.g. 6 min read",
     "authorName": "${preferredAuthor || 'GBN Executive Board'}",
     "authorRole": "Global Business Network Leadership",
-    "imagePrompt": "A vivid, cinematic, ultra-clean luxury editorial photography prompt (16:9 composition, warm gold and deep navy architectural lighting, NO text or watermarks in the image) matching this exact article theme."
+    "imagePrompt": "A vivid, cinematic, ultra-clean editorial photography prompt (16:9 composition, NO text, NO watermarks, NO borders) depicting a UNIQUE, topic-specific real-world scene directly tied to this exact article's industry, geography, or theme (e.g., port logistics & container ships for supply chains, golden geometry & architecture for wealth philosophy, Tbilisi skyline & trade bridges for Caucasus trade, renewable tech or private aviation — avoid repeating generic boardrooms unless the topic is specifically about boardroom meetings)."
   }
 }
 
@@ -536,7 +535,7 @@ function normalizeBlogDraft(
   const imagePrompt =
     typeof rawBlog.imagePrompt === 'string' && rawBlog.imagePrompt.trim()
       ? rawBlog.imagePrompt.trim()
-      : `Luxury executive editorial photography illustrating "${title}", modern architectural boardroom with warm gold accents and deep navy twilight lighting, photorealistic, high resolution, no text or watermarks`;
+      : `Cinematic editorial photography visually representing "${title}" in the domain of ${category}: ${excerpt.slice(0, 140)}. Authentic real-world scene, natural dramatic lighting, high resolution, full-bleed, no text or watermarks`;
 
   return {
     title,
@@ -848,41 +847,255 @@ ${prompt}`;
 }
 
 /**
- * Persists a generated image Buffer to public/uploads and returns the permanent /api/uploads/<file> URL
- * (or a base64 Data URL fallback on read-only serverless filesystems).
+ * Persists a generated image Buffer to MariaDB (MediaAsset) and public/uploads cache,
+ * returning the permanent /api/uploads/<file> URL that survives future deployments.
  */
 export async function saveGeneratedImageBuffer(
   buffer: Buffer,
   mimeType: string
 ): Promise<{ url: string; savedToDisk: boolean }> {
-  const ext = mimeType.includes('jpeg') || mimeType.includes('jpg')
-    ? '.jpg'
-    : mimeType.includes('webp')
-      ? '.webp'
-      : '.png';
+  const saved = await persistMediaAsset(buffer, mimeType, 'ai-cover');
+  return {
+    url: saved.url,
+    savedToDisk: saved.savedToDisk || saved.savedToDb,
+  };
+}
 
-  const uniqueId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-  const filename = `ai-cover-${uniqueId}${ext}`;
-  const uploadDir = path.join(process.cwd(), 'public', 'uploads');
+const IMAGE_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'that', 'this', 'your', 'their', 'about',
+  'how', 'why', 'what', 'when', 'where', 'through', 'modern', 'luxury', 'executive',
+  'editorial', 'photography', 'photograph', 'photorealistic', 'cinematic', 'illustrating',
+  'illustration', 'image', 'picture', 'visual', 'cover', 'blog', 'article', 'title',
+  'titled', 'wide', 'high', 'resolution', 'ultra', 'sharp', 'craft', 'quality', 'warm',
+  'gold', 'golden', 'deep', 'navy', 'obsidian', 'dark', 'lighting', 'tones', 'accent',
+  'accents', 'text', 'watermarks', 'watermark', 'garbled', 'composition', 'frame',
+  'border', 'full', 'bleed', 'edge', 'aspect', 'ratio', 'portrait', 'square', 'classic',
+  'generate', 'create', 'make', 'show', 'gbn', 'circle', 'perspectives', 'guide',
+]);
 
-  try {
-    await fs.mkdir(uploadDir, { recursive: true });
-    await fs.writeFile(path.join(uploadDir, filename), buffer);
-    return {
-      url: `/api/uploads/${filename}`,
-      savedToDisk: true,
-    };
-  } catch (fsErr) {
-    console.warn('Filesystem not writable; returning Data URL fallback:', fsErr);
-    return {
-      url: `data:${mimeType};base64,${buffer.toString('base64')}`,
-      savedToDisk: false,
-    };
+function extractTopicSearchQuery(rawPrompt: string): string {
+  const cleaned = rawPrompt
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !IMAGE_STOP_WORDS.has(w));
+
+  const unique: string[] = [];
+  for (const word of cleaned) {
+    if (!unique.includes(word)) {
+      unique.push(word);
+    }
+    if (unique.length >= 4) break;
   }
+
+  return unique.length > 0 ? unique.join(' ') : 'global business architecture skyline';
 }
 
 /**
- * Generates an image using the configured AI provider (Gemini native image / Imagen OR OpenAI).
+ * Tier 2 Free AI Image Fallback: Flux AI via Pollinations.
+ */
+async function generateFallbackFluxImage(
+  prompt: string,
+  aspectRatio: '16:9' | '1:1' | '4:3' | '9:16'
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const dims: Record<string, { w: number; h: number }> = {
+    '16:9': { w: 1280, h: 720 },
+    '4:3': { w: 1024, h: 768 },
+    '1:1': { w: 1024, h: 1024 },
+    '9:16': { w: 720, h: 1280 },
+  };
+  const { w, h } = dims[aspectRatio] || dims['16:9'];
+  const seed = Math.floor(Math.random() * 2000000000) + 1;
+  const concisePrompt = `${prompt.trim().slice(0, 260)}, full-bleed edge-to-edge editorial photograph, no border, no white frame, no text`;
+
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    concisePrompt
+  )}?width=${w}&height=${h}&model=flux&nologo=true&seed=${seed}`;
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: AbortSignal.timeout(30000),
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !contentType.startsWith('image/')) {
+      return null;
+    }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length < 5000) {
+      return null;
+    }
+    return { buffer, mimeType: contentType.split(';')[0] || 'image/jpeg' };
+  } catch {
+    return null;
+  }
+}
+
+const recentEditorialPhotoUrls = new Set<string>();
+
+/**
+ * Tier 3 Topic-Specific Editorial Photography Fallback: Openverse commercial-licensed photos.
+ */
+async function fetchTopicEditorialPhoto(
+  prompt: string,
+  aspectRatio: '16:9' | '1:1' | '4:3' | '9:16'
+): Promise<{ buffer: Buffer; mimeType: string; caption?: string } | null> {
+  const query = extractTopicSearchQuery(prompt);
+  const ratioParam =
+    aspectRatio === '9:16'
+      ? 'tall'
+      : aspectRatio === '1:1'
+        ? 'square'
+        : 'wide';
+
+  const queriesToTry = [query];
+  const words = query.split(' ').filter(Boolean);
+  if (words.length > 2) {
+    queriesToTry.push(words.slice(0, 2).join(' '));
+  }
+  if (words.length > 0) {
+    queriesToTry.push(words[0]);
+  }
+  queriesToTry.push('global city skyline architecture');
+
+  for (const q of queriesToTry) {
+    try {
+      const apiUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+        q
+      )}&aspect_ratio=${ratioParam}&license_type=commercial&page_size=18`;
+      const res = await fetch(apiUrl, {
+        headers: { 'User-Agent': 'GBNCircle-AIStudio/1.0 (+https://gbncircle.com)' },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) continue;
+
+      const json = (await res.json().catch(() => ({}))) as {
+        results?: Array<{
+          url?: string;
+          title?: string;
+          creator?: string;
+          width?: number;
+          height?: number;
+        }>;
+      };
+      const results = (json.results || []).filter(
+        (item) =>
+          Boolean(item.url) &&
+          (!item.width || item.width >= 600) &&
+          !recentEditorialPhotoUrls.has(item.url!)
+      );
+      if (results.length === 0) continue;
+
+      // Shuffle so each blog gets a distinct image even for similar topics
+      const shuffled = [...results].sort(() => Math.random() - 0.5);
+      for (const candidate of shuffled.slice(0, 5)) {
+        if (!candidate.url) continue;
+        try {
+          const imgRes = await fetch(candidate.url, {
+            headers: { 'User-Agent': 'GBNCircle-AIStudio/1.0' },
+            signal: AbortSignal.timeout(12000),
+          });
+          const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+          if (
+            !imgRes.ok ||
+            !ct.startsWith('image/') ||
+            ct.includes('svg') ||
+            ct.includes('gif')
+          ) {
+            continue;
+          }
+          const buffer = Buffer.from(await imgRes.arrayBuffer());
+          if (buffer.length < 15000 || buffer.length > 8 * 1024 * 1024) {
+            continue;
+          }
+          if (recentEditorialPhotoUrls.size > 100) {
+            recentEditorialPhotoUrls.clear();
+          }
+          recentEditorialPhotoUrls.add(candidate.url);
+          return {
+            buffer,
+            mimeType: ct.split(';')[0] || 'image/jpeg',
+            caption: candidate.title
+              ? `Topic-matched editorial visual: ${candidate.title}`
+              : undefined,
+          };
+        } catch {
+          // Try next candidate
+        }
+      }
+    } catch {
+      // Try next query
+    }
+  }
+
+  return null;
+}
+
+export async function generateFallbackTopicImage(
+  prompt: string,
+  aspectRatio: '16:9' | '1:1' | '4:3' | '9:16' = '16:9',
+  primaryError = ''
+): Promise<{
+  imageUrl: string;
+  modelUsed: string;
+  caption?: string;
+  usedFallback: boolean;
+}> {
+  return runFreeImageFallbacks(prompt, aspectRatio, primaryError);
+}
+
+async function runFreeImageFallbacks(
+  prompt: string,
+  aspectRatio: '16:9' | '1:1' | '4:3' | '9:16',
+  primaryError: string
+): Promise<{
+  imageUrl: string;
+  modelUsed: string;
+  caption?: string;
+  usedFallback: boolean;
+}> {
+  // Tier 2: Try Flux AI image generation
+  const fluxResult = await generateFallbackFluxImage(prompt, aspectRatio);
+  if (fluxResult) {
+    const saved = await saveGeneratedImageBuffer(
+      fluxResult.buffer,
+      fluxResult.mimeType
+    );
+    return {
+      imageUrl: saved.url,
+      modelUsed: 'flux-ai',
+      caption:
+        'Generated unique topic visual with Flux AI (fallback used because your primary Gemini/AI key returned a billing or quota limit).',
+      usedFallback: true,
+    };
+  }
+
+  // Tier 3: Topic-matched commercial editorial photography
+  const photoResult = await fetchTopicEditorialPhoto(prompt, aspectRatio);
+  if (photoResult) {
+    const saved = await saveGeneratedImageBuffer(
+      photoResult.buffer,
+      photoResult.mimeType
+    );
+    return {
+      imageUrl: saved.url,
+      modelUsed: 'editorial-photo',
+      caption:
+        photoResult.caption ||
+        'Matched a unique topic-specific editorial cover photograph (fallback used because your primary AI key image quota is unavailable).',
+      usedFallback: true,
+    };
+  }
+
+  throw new Error(
+    primaryError ||
+      'Image generation failed on primary provider and automatic fallbacks. Please enable Pay-as-you-go billing on Google AI Studio or upload a cover image directly.'
+  );
+}
+
+/**
+ * Generates an image using the configured AI provider (Gemini native image / Imagen OR OpenAI),
+ * with automatic topic-specific fallback (Flux AI -> Openverse editorial photography) if the primary key lacks image billing quota.
  */
 export async function generateAiImage(params: {
   provider: AiProviderType;
@@ -895,6 +1108,7 @@ export async function generateAiImage(params: {
   imageUrl: string;
   modelUsed: string;
   caption?: string;
+  usedFallback?: boolean;
 }> {
   const { provider, apiKey, imageModel, customBaseUrl, prompt, aspectRatio = '16:9' } = params;
 
@@ -941,7 +1155,7 @@ export async function generateAiImage(params: {
                 aspectRatio,
               },
             }),
-            signal: AbortSignal.timeout(90000),
+            signal: AbortSignal.timeout(45000),
           }
         );
 
@@ -1000,7 +1214,7 @@ export async function generateAiImage(params: {
               responseModalities: ['TEXT', 'IMAGE'],
             },
           }),
-          signal: AbortSignal.timeout(90000),
+          signal: AbortSignal.timeout(45000),
         }
       );
 
@@ -1038,7 +1252,7 @@ export async function generateAiImage(params: {
         if (inline?.data) {
           imageData = inline.data;
           mimeType =
-            (p.inlineData?.mimeType || p.inline_data?.mime_type || 'image/png');
+            p.inlineData?.mimeType || p.inline_data?.mime_type || 'image/png';
         }
       }
 
@@ -1068,9 +1282,10 @@ export async function generateAiImage(params: {
     let result = await attemptGeminiModel(initialModel);
     let usedModel = initialModel;
 
-    // If configured model isn't found, retired, or unsupported, discover live available image models and retry
+    // If configured model isn't found, retired, or unsupported (NOT free-tier 429), discover live available image models and retry
     if (
       !result.ok &&
+      result.status !== 429 &&
       (result.status === 404 ||
         result.status === 400 ||
         result.status === 403 ||
@@ -1088,7 +1303,7 @@ export async function generateAiImage(params: {
         ...DEFAULT_MODELS.gemini.image,
       ].filter((m, idx, arr) => m && !tried.has(m) && arr.indexOf(m) === idx);
 
-      for (const candidate of fallbackCandidates.slice(0, 5)) {
+      for (const candidate of fallbackCandidates.slice(0, 4)) {
         tried.add(candidate);
         const attempt = await attemptGeminiModel(candidate);
         if (attempt.ok) {
@@ -1096,25 +1311,32 @@ export async function generateAiImage(params: {
           usedModel = candidate;
           break;
         }
+        if (attempt.status === 429) {
+          result = attempt;
+          break;
+        }
       }
     }
 
-    if (!result.ok || !result.buffer) {
-      throw new Error(
-        result.error ||
-          'Gemini image generation failed. Note: Some free-tier Gemini keys require billing enabled in Google AI Studio for image models.'
+    if (result.ok && result.buffer) {
+      const saved = await saveGeneratedImageBuffer(
+        result.buffer,
+        result.mimeType || 'image/png'
       );
+      return {
+        imageUrl: saved.url,
+        modelUsed: usedModel,
+        caption: result.caption,
+        usedFallback: false,
+      };
     }
 
-    const saved = await saveGeneratedImageBuffer(
-      result.buffer,
-      result.mimeType || 'image/png'
+    // Primary Gemini image generation failed (e.g. Free Tier limit: 0) -> automatic free unique topic fallback
+    console.warn(
+      'Primary Gemini image model unavailable, switching to automatic fallback:',
+      result.error?.slice(0, 160)
     );
-    return {
-      imageUrl: saved.url,
-      modelUsed: usedModel,
-      caption: result.caption,
-    };
+    return runFreeImageFallbacks(prompt, aspectRatio, result.error || '');
   }
 
   // OpenAI or Custom OpenAI-compatible Image Generation
@@ -1147,50 +1369,64 @@ export async function generateAiImage(params: {
     ...(isGptImage ? {} : { response_format: 'b64_json' }),
   };
 
-  const res = await fetch(`${baseUrl}/images/generations`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(90000),
-  });
+  try {
+    const res = await fetch(`${baseUrl}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
 
-  const json = (await res.json().catch(() => ({}))) as {
-    data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-    error?: { message?: string };
-  };
+    const json = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+      error?: { message?: string };
+    };
 
-  if (!res.ok) {
-    throw new Error(
-      json?.error?.message || `Image generation error (HTTP ${res.status}).`
+    if (!res.ok) {
+      return runFreeImageFallbacks(
+        prompt,
+        aspectRatio,
+        json?.error?.message || `Image generation error (HTTP ${res.status}).`
+      );
+    }
+
+    const item = json.data?.[0];
+    let buffer: Buffer | null = null;
+    let mimeType = 'image/png';
+
+    if (item?.b64_json) {
+      buffer = Buffer.from(item.b64_json, 'base64');
+    } else if (item?.url) {
+      const imgRes = await fetch(item.url, { signal: AbortSignal.timeout(30000) });
+      if (imgRes.ok) {
+        mimeType = imgRes.headers.get('content-type') || 'image/png';
+        buffer = Buffer.from(await imgRes.arrayBuffer());
+      }
+    }
+
+    if (!buffer) {
+      return runFreeImageFallbacks(
+        prompt,
+        aspectRatio,
+        'Provider returned no image data.'
+      );
+    }
+
+    const saved = await saveGeneratedImageBuffer(buffer, mimeType);
+    return {
+      imageUrl: saved.url,
+      modelUsed: model,
+      caption: item?.revised_prompt,
+      usedFallback: false,
+    };
+  } catch (err) {
+    return runFreeImageFallbacks(
+      prompt,
+      aspectRatio,
+      err instanceof Error ? err.message : 'Image generation request failed'
     );
   }
-
-  const item = json.data?.[0];
-  let buffer: Buffer | null = null;
-  let mimeType = 'image/png';
-
-  if (item?.b64_json) {
-    buffer = Buffer.from(item.b64_json, 'base64');
-  } else if (item?.url) {
-    const imgRes = await fetch(item.url, { signal: AbortSignal.timeout(30000) });
-    if (!imgRes.ok) {
-      throw new Error('Failed to download generated image from provider URL.');
-    }
-    mimeType = imgRes.headers.get('content-type') || 'image/png';
-    buffer = Buffer.from(await imgRes.arrayBuffer());
-  }
-
-  if (!buffer) {
-    throw new Error('Provider returned no image data.');
-  }
-
-  const saved = await saveGeneratedImageBuffer(buffer, mimeType);
-  return {
-    imageUrl: saved.url,
-    modelUsed: model,
-    caption: item?.revised_prompt,
-  };
 }

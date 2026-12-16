@@ -64,6 +64,17 @@ async function main() {
     `);
     console.log('✓ AiChatMessage table ready');
 
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`MediaAsset\` (
+        \`filename\` VARCHAR(191) NOT NULL,
+        \`mimeType\` VARCHAR(191) NOT NULL,
+        \`data\` LONGTEXT NOT NULL,
+        \`createdAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        PRIMARY KEY (\`filename\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    `);
+    console.log('✓ MediaAsset table ready');
+
     console.log('All AI tables initialized safely without touching any existing tables!');
   } finally {
     await conn.end();

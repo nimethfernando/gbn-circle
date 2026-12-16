@@ -1,9 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAdminAuth } from '@/lib/aiConfigHelper';
-import { GeneratedBlogDraft, generateSlug } from '@/lib/aiProviders';
+import {
+  getDecryptedAiConfig,
+  requireAdminAuth,
+} from '@/lib/aiConfigHelper';
+import {
+  GeneratedBlogDraft,
+  generateAiImage,
+  generateFallbackTopicImage,
+  generateSlug,
+} from '@/lib/aiProviders';
 
 export const runtime = 'nodejs';
+
+const FALLBACK_COVERS = [
+  '/vision-wide-Dafp-BMf.jpg',
+  '/event-global-CKOLaEg2 (1).jpg',
+  '/event-networking-BdmXOEy2 (1).jpg',
+  '/event-leadership-C1eE1_9Q (1).jpg',
+  '/event-leadership-C1eE1_9Q.jpg',
+];
+
+function pickFallbackCoverForSlug(slug: string): string {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) {
+    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+  }
+  return FALLBACK_COVERS[hash % FALLBACK_COVERS.length];
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,6 +47,7 @@ export async function POST(req: NextRequest) {
       content,
       takeaways,
       image,
+      imagePrompt,
       category = 'Networking & Trust',
       readTime = '5 min read',
       authorName = 'GBN Executive Board',
@@ -65,10 +90,36 @@ export async function POST(req: NextRequest) {
       formattedTakeaways = lines.length > 0 ? JSON.stringify(lines) : null;
     }
 
-    const finalImage =
-      typeof image === 'string' && image.trim()
-        ? image.trim()
-        : '/vision-wide-Dafp-BMf.jpg';
+    let finalImage = typeof image === 'string' ? image.trim() : '';
+
+    // If no unique cover image was attached, automatically generate a topic-specific cover visual
+    if (!finalImage) {
+      const topicPrompt =
+        typeof imagePrompt === 'string' && imagePrompt.trim()
+          ? imagePrompt.trim()
+          : `Editorial photography representing "${title.trim()}" (${String(category).trim()}): ${excerpt.trim().slice(0, 140)}. Authentic real-world scene, dramatic lighting, full-bleed, no text`;
+
+      try {
+        const config = await getDecryptedAiConfig();
+        if (config) {
+          const generated = await generateAiImage({
+            provider: config.provider,
+            apiKey: config.apiKey,
+            imageModel: config.imageModel,
+            customBaseUrl: config.customBaseUrl,
+            prompt: topicPrompt,
+            aspectRatio: '16:9',
+          });
+          finalImage = generated.imageUrl;
+        } else {
+          const generated = await generateFallbackTopicImage(topicPrompt, '16:9');
+          finalImage = generated.imageUrl;
+        }
+      } catch (autoImgErr) {
+        console.warn('Auto cover image generation on publish failed, using varied fallback:', autoImgErr);
+        finalImage = pickFallbackCoverForSlug(slug);
+      }
+    }
 
     const newBlog = await prisma.blog.create({
       data: {

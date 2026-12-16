@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import path from 'path';
-import fs from 'fs/promises';
 import { prisma } from '@/lib/prisma';
 import { requireAdminAuth } from '@/lib/aiConfigHelper';
 import { GeneratedBlogDraft } from '@/lib/aiProviders';
+import { persistMediaAsset } from '@/lib/mediaStorage';
 
 export const runtime = 'nodejs';
 
@@ -16,15 +15,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/gif',
   'image/svg+xml',
 ]);
-
-const EXT_MAP: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/jpg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
-  'image/svg+xml': '.svg',
-};
 
 export async function POST(req: NextRequest) {
   try {
@@ -72,28 +62,11 @@ export async function POST(req: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const ext = EXT_MAP[file.type] || '.png';
-    const uniqueId = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-    const filename = `ai-upload-${uniqueId}${ext}`;
-    const uploadDir = path.join(process.cwd(), 'public', 'uploads');
+    const persisted = await persistMediaAsset(buffer, file.type, 'ai-upload');
+    const imageUrl = persisted.url;
+    const savedToDisk = persisted.savedToDisk || persisted.savedToDb;
 
-    let imageUrl: string;
-    let savedToDisk = false;
-
-    try {
-      await fs.mkdir(uploadDir, { recursive: true });
-      await fs.writeFile(path.join(uploadDir, filename), buffer);
-      imageUrl = `/api/uploads/${filename}`;
-      savedToDisk = true;
-    } catch (fsErr) {
-      console.warn(
-        'Upload filesystem read-only; storing uploaded image as Data URL fallback:',
-        fsErr
-      );
-      imageUrl = `data:${file.type};base64,${buffer.toString('base64')}`;
-    }
-
-    // Persist uploaded cover image onto the AI chat message in DB so it survives page reloads
+    // Persist uploaded cover image onto the AI chat message (and linked live blog if already published)
     if (messageId) {
       const existing = await prisma.aiChatMessage.findUnique({
         where: { id: messageId },
@@ -118,6 +91,16 @@ export async function POST(req: NextRequest) {
             generatedBlog: updatedBlogJson,
           },
         });
+
+        // If this draft was already published to /blogs, keep the live Blog record in sync
+        if (existing.publishedBlogId) {
+          await prisma.blog
+            .update({
+              where: { id: existing.publishedBlogId },
+              data: { image: imageUrl },
+            })
+            .catch(() => {});
+        }
       }
     }
 

@@ -56,8 +56,12 @@ export async function POST(req: NextRequest) {
       aspectRatio,
     });
 
-    // Auto-persist upgraded image model if fallback found a newer active model
-    if (result.modelUsed && result.modelUsed !== config.imageModel) {
+    // Auto-persist upgraded native image model (never overwrite with free fallback names)
+    if (
+      !result.usedFallback &&
+      result.modelUsed &&
+      result.modelUsed !== config.imageModel
+    ) {
       await prisma.aiConfig
         .update({
           where: { id: 'default' },
@@ -66,7 +70,7 @@ export async function POST(req: NextRequest) {
         .catch(() => {});
     }
 
-    // If attaching directly to an existing AI blog draft message, update that message in DB
+    // If attaching directly to an existing AI blog draft message, update that message (and live Blog if published)
     if (messageId) {
       const existing = await prisma.aiChatMessage.findUnique({
         where: { id: messageId },
@@ -91,6 +95,16 @@ export async function POST(req: NextRequest) {
             generatedBlog: updatedBlogJson,
           },
         });
+
+        // If this draft was already published to /blogs, update the live Blog image immediately too!
+        if (existing.publishedBlogId) {
+          await prisma.blog
+            .update({
+              where: { id: existing.publishedBlogId },
+              data: { image: result.imageUrl },
+            })
+            .catch(() => {});
+        }
       }
     }
 
@@ -99,6 +113,7 @@ export async function POST(req: NextRequest) {
       imageUrl: result.imageUrl,
       modelUsed: result.modelUsed,
       caption: result.caption,
+      usedFallback: Boolean(result.usedFallback),
     });
   } catch (error) {
     console.error('Error generating AI image:', error);

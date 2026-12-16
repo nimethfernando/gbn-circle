@@ -192,7 +192,7 @@ export default function AdminAiStudioPage() {
   const [mode, setMode] = useState<AiMode>('blog');
   const [prompt, setPrompt] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Auto');
-  const [autoGenerateImage, setAutoGenerateImage] = useState(false);
+  const [autoGenerateImage, setAutoGenerateImage] = useState(true);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [attachedCoverImage, setAttachedCoverImage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -505,7 +505,7 @@ export default function AdminAiStudioPage() {
 
     const imgPrompt =
       msg.generatedBlog.imagePrompt ||
-      `Luxury executive editorial photography illustrating "${msg.generatedBlog.title}", modern architectural boardroom with warm gold accents and deep navy twilight lighting, photorealistic, high resolution`;
+      `Cinematic editorial photography visually illustrating "${msg.generatedBlog.title}" (${msg.generatedBlog.category}): ${msg.generatedBlog.excerpt.slice(0, 140)}, full-bleed, photorealistic, high resolution, no text`;
 
     try {
       const res = await fetch('/api/admin/ai/generate-image', {
@@ -535,7 +535,13 @@ export default function AdminAiStudioPage() {
           };
         })
       );
-      showToast('success', `AI cover image generated using ${json.modelUsed}!`);
+      const syncNote = msg.publishedBlogId ? ' Live blog page updated too!' : '';
+      showToast(
+        'success',
+        json.usedFallback
+          ? `Unique topic cover image generated (${json.modelUsed}).${syncNote}`
+          : `AI cover image generated using ${json.modelUsed}!${syncNote}`
+      );
       await fetchSessions();
     } catch {
       showToast('error', 'Network error while generating AI cover image.');
@@ -667,7 +673,8 @@ export default function AdminAiStudioPage() {
           excerpt: blog.excerpt,
           content: blog.content,
           takeaways: blog.takeaways,
-          image: blog.image || msg.generatedImage || '/vision-wide-Dafp-BMf.jpg',
+          image: blog.image || msg.generatedImage || '',
+          imagePrompt: blog.imagePrompt || '',
           category: blog.category,
           readTime: blog.readTime,
           authorName: blog.authorName,
@@ -682,9 +689,19 @@ export default function AdminAiStudioPage() {
         return;
       }
 
+      const publishedImage = json.data?.image || blog.image || msg.generatedImage;
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === msg.id ? { ...m, publishedBlogId: json.data?.id || 'saved' } : m
+          m.id === msg.id
+            ? {
+                ...m,
+                publishedBlogId: json.data?.id || 'saved',
+                generatedImage: publishedImage || m.generatedImage,
+                generatedBlog: m.generatedBlog
+                  ? { ...m.generatedBlog, image: publishedImage || m.generatedBlog.image }
+                  : null,
+              }
+            : m
         )
       );
 
@@ -715,10 +732,10 @@ export default function AdminAiStudioPage() {
       readTime: b.readTime || '5 min read',
       authorName: b.authorName || 'GBN Executive Board',
       authorRole: b.authorRole || 'Global Business Network Leadership',
-      image: b.image || msg.generatedImage || '/vision-wide-Dafp-BMf.jpg',
+      image: b.image || msg.generatedImage || '',
       imagePrompt:
         b.imagePrompt ||
-        `Luxury executive editorial photography illustrating "${b.title}", warm gold and obsidian tones, photorealistic`,
+        `Cinematic editorial photography visually illustrating "${b.title}" (${b.category || 'Business'}): ${(b.excerpt || '').slice(0, 140)}, full-bleed, photorealistic`,
       published: true,
       featured: false,
     });
@@ -756,7 +773,12 @@ export default function AdminAiStudioPage() {
             : m
         )
       );
-      showToast('success', 'New AI cover image generated!');
+      showToast(
+        'success',
+        json.usedFallback
+          ? `Unique topic cover image generated (${json.modelUsed})!`
+          : `New AI cover image generated using ${json.modelUsed}!`
+      );
     } catch {
       showToast('error', 'Network error while generating image.');
     } finally {
@@ -786,6 +808,7 @@ export default function AdminAiStudioPage() {
           content: editModal.content,
           takeaways,
           image: editModal.image,
+          imagePrompt: editModal.imagePrompt,
           category: editModal.category,
           readTime: editModal.readTime,
           authorName: editModal.authorName,
@@ -800,13 +823,14 @@ export default function AdminAiStudioPage() {
         return;
       }
 
+      const finalSavedImage = json.data?.image || editModal.image;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === editModal.messageId
             ? {
                 ...m,
                 publishedBlogId: json.data?.id || 'saved',
-                generatedImage: editModal.image,
+                generatedImage: finalSavedImage,
                 generatedBlog: {
                   title: editModal.title,
                   slug: json.data?.slug || editModal.slug,
@@ -817,7 +841,7 @@ export default function AdminAiStudioPage() {
                   readTime: editModal.readTime,
                   authorName: editModal.authorName,
                   authorRole: editModal.authorRole,
-                  image: editModal.image,
+                  image: finalSavedImage,
                   imagePrompt: editModal.imagePrompt,
                 },
               }
@@ -1007,15 +1031,16 @@ export default function AdminAiStudioPage() {
         </Link>
       </div>
 
-      {/* Toast Notification Banner */}
+      {/* Floating Fixed Toast Notification Banner (always visible regardless of scroll) */}
       {toast && (
         <div
-          className={`mb-4 p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 animate-in fade-in duration-200 ${
+          role="status"
+          className={`fixed top-24 right-4 left-4 sm:left-auto z-50 max-w-lg p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 shadow-2xl backdrop-blur-md animate-in fade-in duration-200 ${
             toast.type === 'success'
-              ? 'bg-emerald-950/90 border-emerald-600/70 text-emerald-100'
+              ? 'bg-emerald-950/95 border-emerald-500/80 text-emerald-100'
               : toast.type === 'warning'
-                ? 'bg-amber-950/90 border-amber-600/70 text-amber-100'
-                : 'bg-red-950/90 border-red-600/70 text-red-100'
+                ? 'bg-amber-950/95 border-amber-500/80 text-amber-100'
+                : 'bg-red-950/95 border-red-500/80 text-red-100'
           }`}
         >
           <div className="flex items-center gap-2.5">
@@ -1035,7 +1060,7 @@ export default function AdminAiStudioPage() {
           </div>
           <button
             onClick={() => setToast(null)}
-            className="text-slate-300 hover:text-white p-0.5"
+            className="text-slate-300 hover:text-white p-0.5 shrink-0"
           >
             <X size={14} />
           </button>
@@ -2076,10 +2101,11 @@ export default function AdminAiStudioPage() {
                     <input
                       type="text"
                       value={editModal.image}
+                      placeholder="Leave blank to auto-generate a unique topic cover on publish"
                       onChange={(e) =>
                         setEditModal({ ...editModal, image: e.target.value })
                       }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-mono text-[11px] outline-none"
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-mono text-[11px] outline-none placeholder-slate-500"
                     />
                   </div>
                   <div>

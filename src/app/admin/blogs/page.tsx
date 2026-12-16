@@ -553,7 +553,9 @@ export default function AdminBlogsPage() {
                             unoptimized={
                               (blog.image || '').startsWith('/api/uploads/') ||
                               (blog.image || '').startsWith('/uploads/') ||
-                              (blog.image || '').startsWith('data:')
+                              (blog.image || '').startsWith('data:') ||
+                              (blog.image || '').startsWith('http://') ||
+                              (blog.image || '').startsWith('https://')
                             }
                             onError={(e) => {
                               const target = e.currentTarget;
