@@ -75,6 +75,93 @@ async function main() {
     `);
     console.log('✓ MediaAsset table ready');
 
+    async function ensureColumn(table, column, definition) {
+      const existing = await conn.query(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+        [table, column]
+      );
+      if (existing.length === 0) {
+        await conn.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition};`);
+      }
+    }
+
+    // Safely add Blog.tags column if missing
+    await ensureColumn('Blog', 'tags', 'TEXT NULL');
+    console.log('✓ Blog.tags column ready');
+
+    // Safely add dual-AI key columns to AiConfig if missing
+    await ensureColumn('AiConfig', 'openaiEncryptedKey', 'TEXT NULL');
+    await ensureColumn('AiConfig', 'openaiKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
+    await ensureColumn('AiConfig', 'openaiTextModel', "VARCHAR(191) NOT NULL DEFAULT 'gpt-4o-mini'");
+    await ensureColumn('AiConfig', 'openaiImageModel', "VARCHAR(191) NOT NULL DEFAULT 'gpt-image-1'");
+    await ensureColumn('AiConfig', 'geminiEncryptedKey', 'TEXT NULL');
+    await ensureColumn('AiConfig', 'geminiKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
+    await ensureColumn('AiConfig', 'geminiTextModel', "VARCHAR(191) NOT NULL DEFAULT 'gemini-3.5-flash-lite'");
+    await ensureColumn('AiConfig', 'geminiImageModel', "VARCHAR(191) NOT NULL DEFAULT 'gemini-3.1-flash-image'");
+    // Backfill existing single-provider key into provider-specific slot seamlessly
+    await conn.query(`
+      UPDATE \`AiConfig\`
+      SET \`geminiEncryptedKey\` = \`encryptedApiKey\`,
+          \`geminiKeyHint\` = \`keyHint\`,
+          \`geminiTextModel\` = \`textModel\`,
+          \`geminiImageModel\` = \`imageModel\`
+      WHERE \`id\` = 'default'
+        AND \`provider\` = 'gemini'
+        AND (\`geminiEncryptedKey\` IS NULL OR \`geminiEncryptedKey\` = '')
+        AND \`encryptedApiKey\` <> '';
+    `);
+    await conn.query(`
+      UPDATE \`AiConfig\`
+      SET \`openaiEncryptedKey\` = \`encryptedApiKey\`,
+          \`openaiKeyHint\` = \`keyHint\`,
+          \`openaiTextModel\` = \`textModel\`,
+          \`openaiImageModel\` = \`imageModel\`
+      WHERE \`id\` = 'default'
+        AND \`provider\` = 'openai'
+        AND (\`openaiEncryptedKey\` IS NULL OR \`openaiEncryptedKey\` = '')
+        AND \`encryptedApiKey\` <> '';
+    `);
+    console.log('✓ AiConfig dual-key columns ready & backfilled');
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`AiScheduleConfig\` (
+        \`id\` VARCHAR(191) NOT NULL DEFAULT 'default',
+        \`enabled\` BOOLEAN NOT NULL DEFAULT false,
+        \`mode\` VARCHAR(191) NOT NULL DEFAULT 'interval',
+        \`intervalHours\` INT NOT NULL DEFAULT 24,
+        \`dailyTimes\` VARCHAR(191) NOT NULL DEFAULT '09:00',
+        \`timezoneOffsetMin\` INT NOT NULL DEFAULT 330,
+        \`defaultCategory\` VARCHAR(191) NOT NULL DEFAULT 'Auto',
+        \`autoPublish\` BOOLEAN NOT NULL DEFAULT true,
+        \`topicPool\` LONGTEXT NULL,
+        \`lastRunAt\` DATETIME(3) NULL,
+        \`nextRunAt\` DATETIME(3) NULL,
+        \`updatedAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        PRIMARY KEY (\`id\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    `);
+    console.log('✓ AiScheduleConfig table ready');
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`AiScheduledPost\` (
+        \`id\` VARCHAR(191) NOT NULL,
+        \`topic\` VARCHAR(191) NOT NULL,
+        \`instructions\` TEXT NULL,
+        \`category\` VARCHAR(191) NOT NULL DEFAULT 'Auto',
+        \`autoPublish\` BOOLEAN NOT NULL DEFAULT true,
+        \`scheduledFor\` DATETIME(3) NOT NULL,
+        \`status\` VARCHAR(191) NOT NULL DEFAULT 'PENDING',
+        \`publishedBlogId\` VARCHAR(191) NULL,
+        \`errorMessage\` TEXT NULL,
+        \`createdAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        \`updatedAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        INDEX \`AiScheduledPost_status_scheduledFor_idx\` (\`status\`, \`scheduledFor\`),
+        PRIMARY KEY (\`id\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    `);
+    console.log('✓ AiScheduledPost table ready');
+
     console.log('All AI tables initialized safely without touching any existing tables!');
   } finally {
     await conn.end();

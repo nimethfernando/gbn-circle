@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import {
-  getDecryptedAiConfig,
-  requireAdminAuth,
-} from '@/lib/aiConfigHelper';
+import { getFullAiConfig, requireAdminAuth } from '@/lib/aiConfigHelper';
 import {
   AiChatMode,
   ChatHistoryTurn,
   GeneratedBlogDraft,
-  generateAiImage,
   generateTextOrBlog,
 } from '@/lib/aiProviders';
+import {
+  generateCoverImageWithFailover,
+  generateFullEditorialArticle,
+  sanitizeHumanProse,
+} from '@/lib/editorialEngine';
 
 export const runtime = 'nodejs';
 
@@ -32,18 +33,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const config = await getDecryptedAiConfig();
-    if (!config) {
-      return NextResponse.json(
-        {
-          success: false,
-          needsSetup: true,
-          redirectTo: '/admin/ai',
-          message: 'Please add your AI API key first before using AI Studio.',
-        },
-        { status: 400 }
-      );
-    }
+    const fullConfig = await getFullAiConfig();
+    const activeProvider = fullConfig.orderedProviders[0]?.provider || 'built-in';
 
     const body = await req.json();
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -53,7 +44,7 @@ export async function POST(req: NextRequest) {
       typeof body.sessionId === 'string' && body.sessionId.trim()
         ? body.sessionId.trim()
         : null;
-    const autoGenerateImage = Boolean(body.autoGenerateImage);
+    const autoGenerateImage = body.autoGenerateImage !== false;
     const aspectRatio = (['16:9', '1:1', '4:3', '9:16'].includes(body.aspectRatio)
       ? body.aspectRatio
       : '16:9') as '16:9' | '1:1' | '4:3' | '9:16';
@@ -93,14 +84,13 @@ export async function POST(req: NextRequest) {
       const created = await prisma.aiChatSession.create({
         data: {
           title: autoTitle,
-          provider: config.provider,
+          provider: activeProvider,
         },
       });
       session = { ...created, messages: [] };
       createdNewSession = true;
     }
 
-    // Extract prior chat history + latest generated blog draft for multi-turn refinement
     const priorHistory: ChatHistoryTurn[] = session.messages.map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: m.content,
@@ -116,7 +106,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Save the admin's user message to chat history first
     const userMessage = await prisma.aiChatMessage.create({
       data: {
         sessionId: session.id,
@@ -126,7 +115,6 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // If session had the generic title and this is the first message, rename it cleanly
     if (
       session.messages.length === 0 &&
       (session.title === 'New AI Session' ||
@@ -144,88 +132,69 @@ export async function POST(req: NextRequest) {
     let assistantContent = '';
     let generatedBlog: GeneratedBlogDraft | null = null;
     let generatedImageUrl: string | null = null;
-    let imageWarning: string | null = null;
-    let modelUsed = config.textModel;
-    let effectiveTextModel = config.textModel;
-    let effectiveImageModel = config.imageModel;
+    let modelUsed = 'gbn-editorial-fallback';
 
     try {
       if (mode === 'image') {
-        const imgResult = await generateAiImage({
-          provider: config.provider,
-          apiKey: config.apiKey,
-          imageModel: config.imageModel,
-          customBaseUrl: config.customBaseUrl,
+        const imgResult = await generateCoverImageWithFailover({
           prompt,
+          title: prompt,
           aspectRatio,
         });
         generatedImageUrl = imgResult.imageUrl;
         modelUsed = imgResult.modelUsed;
-        if (!imgResult.usedFallback) {
-          effectiveImageModel = imgResult.modelUsed;
-        }
         assistantContent =
           imgResult.caption ||
-          `Generated a high-resolution ${aspectRatio} image using ${imgResult.modelUsed}. You can download it, copy its URL, or attach it as a cover image for any blog draft.`;
-      } else {
-        const textResult = await generateTextOrBlog({
-          provider: config.provider,
-          apiKey: config.apiKey,
-          textModel: config.textModel,
-          customBaseUrl: config.customBaseUrl,
-          mode,
-          prompt,
+          `Generated a high-resolution ${aspectRatio} visual using ${imgResult.modelUsed}. You can download it, copy its URL, or attach it as a blog cover.`;
+      } else if (mode === 'blog') {
+        const shouldAutoImg = autoGenerateImage && !attachedCoverImage;
+        const editorial = await generateFullEditorialArticle({
+          topic: prompt,
+          category: preferredCategory,
+          authorName: preferredAuthor,
+          generateImage: shouldAutoImg,
           history: priorHistory,
           latestBlogDraft,
-          preferredCategory,
-          preferredAuthor,
         });
+        generatedBlog = editorial.draft;
+        assistantContent = editorial.assistantReply;
+        modelUsed = editorial.modelUsed;
 
-        assistantContent = textResult.assistantReply;
-        generatedBlog = textResult.blog;
-        modelUsed = textResult.modelUsed;
-        effectiveTextModel = textResult.modelUsed;
-
-        // If admin pre-uploaded/attached a cover image, attach it to the generated blog draft
-        if (
-          mode === 'blog' &&
-          generatedBlog &&
-          attachedCoverImage &&
-          !autoGenerateImage
-        ) {
+        if (attachedCoverImage) {
           generatedImageUrl = attachedCoverImage;
           generatedBlog.image = attachedCoverImage;
+        } else if (editorial.draft.image) {
+          generatedImageUrl = editorial.draft.image;
         }
-
-        // If blog mode + auto-generate cover image enabled
-        if (mode === 'blog' && generatedBlog && autoGenerateImage) {
+      } else {
+        // Chat brainstorm mode with Dual AI Failover -> Built-in fallback
+        let replied = false;
+        for (const cfg of fullConfig.orderedProviders) {
           try {
-            const coverPrompt =
-              generatedBlog.imagePrompt ||
-              `Cinematic editorial photograph visually illustrating "${generatedBlog.title}" (${generatedBlog.category}): ${generatedBlog.excerpt.slice(0, 140)}, full-bleed, photorealistic, no text`;
-            const imgResult = await generateAiImage({
-              provider: config.provider,
-              apiKey: config.apiKey,
-              imageModel: config.imageModel,
-              customBaseUrl: config.customBaseUrl,
-              prompt: coverPrompt,
-              aspectRatio: '16:9',
+            const textResult = await generateTextOrBlog({
+              provider: cfg.provider,
+              apiKey: cfg.apiKey,
+              textModel: cfg.textModel,
+              customBaseUrl: cfg.customBaseUrl,
+              mode: 'chat',
+              prompt,
+              history: priorHistory,
+              latestBlogDraft,
             });
-            generatedImageUrl = imgResult.imageUrl;
-            generatedBlog.image = imgResult.imageUrl;
-            if (!imgResult.usedFallback) {
-              effectiveImageModel = imgResult.modelUsed;
-            }
-          } catch (imgErr) {
-            imageWarning =
-              imgErr instanceof Error
-                ? `Blog generated, but automatic cover image failed: ${imgErr.message}`
-                : 'Blog generated, but cover image generation failed. You can retry image generation from the draft card.';
+            assistantContent = sanitizeHumanProse(textResult.assistantReply, true);
+            modelUsed = textResult.modelUsed;
+            replied = true;
+            break;
+          } catch {
+            // Try backup provider
           }
+        }
+        if (!replied) {
+          assistantContent =
+            'Here are 5 high-impact editorial angles for GBN Circle members:\n\n1. India-UAE Bilateral Logistics & Trade Corridors for Mid-Market Manufacturers\n2. How Tbilisi and Georgia Simplify European Distribution for South Asian Exporters\n3. Why Vetted Peer Masterminds Outperform Open Digital Networking\n4. Family Office Direct Co-Investments: Preparing Your Balance Sheet for Patient Capital\n5. Structuring Resilient Cross-Border Joint Ventures Built on Accountability\n\nSwitch to 1-Click Publisher or Generate Blog to publish any of these in seconds!';
         }
       }
     } catch (providerErr) {
-      // Remove orphaned user message (and empty brand-new session) so history stays clean on errors
       await prisma.aiChatMessage.delete({ where: { id: userMessage.id } }).catch(() => {});
       if (createdNewSession) {
         await prisma.aiChatSession.delete({ where: { id: session.id } }).catch(() => {});
@@ -234,29 +203,9 @@ export async function POST(req: NextRequest) {
         providerErr instanceof Error
           ? providerErr.message
           : 'AI provider failed to generate response';
-      return NextResponse.json(
-        { success: false, message },
-        { status: 502 }
-      );
+      return NextResponse.json({ success: false, message }, { status: 502 });
     }
 
-    // Auto-persist upgraded fallback model in AiConfig so future requests skip deprecated models immediately
-    if (
-      effectiveTextModel !== config.textModel ||
-      effectiveImageModel !== config.imageModel
-    ) {
-      await prisma.aiConfig
-        .update({
-          where: { id: 'default' },
-          data: {
-            textModel: effectiveTextModel,
-            imageModel: effectiveImageModel,
-          },
-        })
-        .catch(() => {});
-    }
-
-    // Save assistant response to chat history
     const assistantMessage = await prisma.aiChatMessage.create({
       data: {
         sessionId: session.id,
@@ -268,7 +217,6 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Update session timestamp (and title to blog title on first blog generation!)
     const updatedTitle =
       session.messages.length === 0 && generatedBlog?.title
         ? generatedBlog.title.slice(0, 90)
@@ -284,12 +232,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      warning: imageWarning,
       modelUsed,
-      activeConfig: {
-        textModel: effectiveTextModel,
-        imageModel: effectiveImageModel,
-      },
       session: {
         id: session.id,
         title: updatedTitle,

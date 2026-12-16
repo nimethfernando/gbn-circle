@@ -32,11 +32,27 @@ import {
   RefreshCw,
   Maximize2,
   SendHorizontal,
-  Star,
   Upload,
+  Zap,
+  HelpCircle,
+  CalendarClock,
+  BookOpen,
 } from 'lucide-react';
 import ChangePasswordModal from '@/components/admin/ChangePasswordModal';
+import BlogPreviewEditorModal, {
+  BlogEditorDraft,
+} from '@/components/admin/BlogPreviewEditorModal';
+import DualAiKeysModal, {
+  DualAiConfigState,
+} from '@/components/admin/DualAiKeysModal';
+import {
+  AutoSchedulerPanel,
+  BlogLibraryPanel,
+  QaBuilderPanel,
+  QuickPublishPanel,
+} from '@/components/admin/AiStudioPanels';
 
+type StudioTab = 'quick' | 'qa' | 'scheduler' | 'library' | 'chat';
 type AiMode = 'blog' | 'image' | 'chat';
 type AspectRatio = '16:9' | '1:1' | '4:3' | '9:16';
 
@@ -67,6 +83,7 @@ interface GeneratedBlogDraft {
   excerpt: string;
   content: string;
   takeaways: string[];
+  tags?: string[];
   category: string;
   readTime: string;
   authorName: string;
@@ -85,23 +102,6 @@ interface ChatMessageItem {
   generatedImage: string | null;
   publishedBlogId: string | null;
   createdAt: string;
-}
-
-interface EditBlogModalState {
-  messageId: string;
-  title: string;
-  slug: string;
-  excerpt: string;
-  content: string;
-  takeawaysText: string;
-  category: string;
-  readTime: string;
-  authorName: string;
-  authorRole: string;
-  image: string;
-  imagePrompt: string;
-  published: boolean;
-  featured: boolean;
 }
 
 const BLOG_CATEGORIES = [
@@ -171,7 +171,20 @@ export default function AdminAiStudioPage() {
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [initializing, setInitializing] = useState(true);
+  const [studioTab, setStudioTab] = useState<StudioTab>('quick');
   const [config, setConfig] = useState<StoredConfig | null>(null);
+  const [dualConfig, setDualConfig] = useState<DualAiConfigState>({
+    configured: false,
+    primaryProvider: 'gemini',
+    activeProvider: 'built-in',
+    backupProvider: null,
+    providers: {
+      openai: { configured: false, keyHint: '', textModel: 'gpt-4o-mini', imageModel: 'gpt-image-1' },
+      gemini: { configured: false, keyHint: '', textModel: 'gemini-3.5-flash-lite', imageModel: 'gemini-3.1-flash-image' },
+    },
+  });
+  const [showKeysModal, setShowKeysModal] = useState(false);
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
@@ -206,11 +219,11 @@ export default function AdminAiStudioPage() {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
-  // Edit before publish modal
-  const [editModal, setEditModal] = useState<EditBlogModalState | null>(null);
-  const [modalSaving, setModalSaving] = useState(false);
-  const [modalGeneratingImg, setModalGeneratingImg] = useState(false);
-  const [modalUploadingImg, setModalUploadingImg] = useState(false);
+  // Unified Edit & Live Visitor Preview modal
+  const [previewEditor, setPreviewEditor] = useState<{
+    draft: BlogEditorDraft;
+    initialTab: 'edit' | 'preview';
+  } | null>(null);
 
   // Toast / banner feedback
   const [toast, setToast] = useState<{
@@ -288,7 +301,7 @@ export default function AdminAiStudioPage() {
     [router, scrollToBottom, showToast]
   );
 
-  // Initial load: verify API key configured (redirect to /admin/ai if not) & load chat history
+  // Initial load: load Dual-AI config (works even with zero keys via built-in safety fallback!) & load chat history
   useEffect(() => {
     let ignore = false;
 
@@ -302,12 +315,24 @@ export default function AdminAiStudioPage() {
         const cfgJson = await cfgRes.json();
         if (ignore) return;
 
-        if (!cfgJson.success || !cfgJson.configured || !cfgJson.data) {
-          router.replace('/admin/ai');
-          return;
+        if (cfgJson.success) {
+          if (cfgJson.data) {
+            setConfig(cfgJson.data);
+          }
+          if (cfgJson.providers) {
+            setDualConfig({
+              configured: Boolean(cfgJson.configured),
+              primaryProvider: cfgJson.primaryProvider || 'gemini',
+              activeProvider: cfgJson.activeProvider || 'built-in',
+              backupProvider: cfgJson.backupProvider || null,
+              providers: {
+                openai: cfgJson.providers.openai,
+                gemini: cfgJson.providers.gemini,
+              },
+            });
+          }
         }
 
-        setConfig(cfgJson.data);
         const list = await fetchSessions();
         if (!ignore && list.length > 0) {
           await loadSessionMessages(list[0].id);
@@ -552,7 +577,7 @@ export default function AdminAiStudioPage() {
 
   const handleUploadCoverImage = async (
     file: File | null,
-    options: { target: 'card' | 'composer' | 'modal'; messageId?: string }
+    options: { target: 'card' | 'composer'; messageId?: string }
   ) => {
     if (!file) return;
 
@@ -570,8 +595,6 @@ export default function AdminAiStudioPage() {
       setUploadingImgForMsg(options.messageId);
     } else if (options.target === 'composer') {
       setUploadingComposerCover(true);
-    } else if (options.target === 'modal') {
-      setModalUploadingImg(true);
     }
 
     try {
@@ -622,24 +645,6 @@ export default function AdminAiStudioPage() {
         );
         showToast('success', 'Cover image uploaded and saved to this blog draft!');
         await fetchSessions();
-      } else if (options.target === 'modal') {
-        setEditModal((prev) => (prev ? { ...prev, image: uploadedUrl } : null));
-        if (options.messageId) {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === options.messageId
-                ? {
-                    ...m,
-                    generatedImage: uploadedUrl,
-                    generatedBlog: m.generatedBlog
-                      ? { ...m.generatedBlog, image: uploadedUrl }
-                      : null,
-                  }
-                : m
-            )
-          );
-        }
-        showToast('success', 'Cover image uploaded! Ready to publish.');
       }
     } catch {
       showToast('error', 'Network error while uploading cover image.');
@@ -648,8 +653,6 @@ export default function AdminAiStudioPage() {
         setUploadingImgForMsg(null);
       } else if (options.target === 'composer') {
         setUploadingComposerCover(false);
-      } else if (options.target === 'modal') {
-        setModalUploadingImg(false);
       }
     }
   };
@@ -721,146 +724,28 @@ export default function AdminAiStudioPage() {
   const openEditModal = (msg: ChatMessageItem) => {
     if (!msg.generatedBlog) return;
     const b = msg.generatedBlog;
-    setEditModal({
-      messageId: msg.id,
-      title: b.title || '',
-      slug: b.slug || '',
-      excerpt: b.excerpt || '',
-      content: b.content || '',
-      takeawaysText: Array.isArray(b.takeaways) ? b.takeaways.join('\n') : '',
-      category: b.category || 'Networking & Trust',
-      readTime: b.readTime || '5 min read',
-      authorName: b.authorName || 'GBN Executive Board',
-      authorRole: b.authorRole || 'Global Business Network Leadership',
-      image: b.image || msg.generatedImage || '',
-      imagePrompt:
-        b.imagePrompt ||
-        `Cinematic editorial photography visually illustrating "${b.title}" (${b.category || 'Business'}): ${(b.excerpt || '').slice(0, 140)}, full-bleed, photorealistic`,
-      published: true,
-      featured: false,
+    setPreviewEditor({
+      initialTab: 'edit',
+      draft: {
+        messageId: msg.id,
+        title: b.title || '',
+        slug: b.slug || '',
+        excerpt: b.excerpt || '',
+        content: b.content || '',
+        takeawaysText: Array.isArray(b.takeaways) ? b.takeaways.join('\n') : '',
+        tagsText: Array.isArray(b.tags) ? b.tags.join(', ') : '',
+        category: b.category || 'Networking & Trust',
+        readTime: b.readTime || '5 min read',
+        authorName: b.authorName || 'GBN Executive Board',
+        authorRole: b.authorRole || 'Global Business Network Leadership',
+        image: b.image || msg.generatedImage || '',
+        imagePrompt:
+          b.imagePrompt ||
+          `Cinematic editorial photography visually illustrating "${b.title}" (${b.category || 'Business'}): ${(b.excerpt || '').slice(0, 140)}, full-bleed, photorealistic`,
+        published: true,
+        featured: false,
+      },
     });
-  };
-
-  const handleModalGenerateImage = async () => {
-    if (!editModal || modalGeneratingImg) return;
-    setModalGeneratingImg(true);
-    try {
-      const res = await fetch('/api/admin/ai/generate-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: editModal.imagePrompt || editModal.title,
-          aspectRatio: '16:9',
-          messageId: editModal.messageId,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        showToast('error', json.message || 'Image generation failed.');
-        return;
-      }
-      setEditModal((prev) => (prev ? { ...prev, image: json.imageUrl } : null));
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === editModal.messageId
-            ? {
-                ...m,
-                generatedImage: json.imageUrl,
-                generatedBlog: m.generatedBlog
-                  ? { ...m.generatedBlog, image: json.imageUrl }
-                  : null,
-              }
-            : m
-        )
-      );
-      showToast(
-        'success',
-        json.usedFallback
-          ? `Unique topic cover image generated (${json.modelUsed})!`
-          : `New AI cover image generated using ${json.modelUsed}!`
-      );
-    } catch {
-      showToast('error', 'Network error while generating image.');
-    } finally {
-      setModalGeneratingImg(false);
-    }
-  };
-
-  const handleModalPublish = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editModal || modalSaving) return;
-    setModalSaving(true);
-
-    const takeaways = editModal.takeawaysText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    try {
-      const res = await fetch('/api/admin/ai/publish-blog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messageId: editModal.messageId,
-          title: editModal.title,
-          slug: editModal.slug,
-          excerpt: editModal.excerpt,
-          content: editModal.content,
-          takeaways,
-          image: editModal.image,
-          imagePrompt: editModal.imagePrompt,
-          category: editModal.category,
-          readTime: editModal.readTime,
-          authorName: editModal.authorName,
-          authorRole: editModal.authorRole,
-          published: editModal.published,
-          featured: editModal.featured,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        showToast('error', json.message || 'Failed to publish blog article.');
-        return;
-      }
-
-      const finalSavedImage = json.data?.image || editModal.image;
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === editModal.messageId
-            ? {
-                ...m,
-                publishedBlogId: json.data?.id || 'saved',
-                generatedImage: finalSavedImage,
-                generatedBlog: {
-                  title: editModal.title,
-                  slug: json.data?.slug || editModal.slug,
-                  excerpt: editModal.excerpt,
-                  content: editModal.content,
-                  takeaways,
-                  category: editModal.category,
-                  readTime: editModal.readTime,
-                  authorName: editModal.authorName,
-                  authorRole: editModal.authorRole,
-                  image: finalSavedImage,
-                  imagePrompt: editModal.imagePrompt,
-                },
-              }
-            : m
-        )
-      );
-
-      setEditModal(null);
-      showToast(
-        'success',
-        editModal.published
-          ? 'Article published live to the Blog Page (/blogs)!'
-          : 'Article saved as draft in Blogs CMS!'
-      );
-    } catch {
-      showToast('error', 'Network error while saving article.');
-    } finally {
-      setModalSaving(false);
-    }
   };
 
   const handleCopyUrl = (url: string) => {
@@ -948,28 +833,33 @@ export default function AdminAiStudioPage() {
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              AI Studio Active
+              AI Editorial Suite Active
             </span>
-            {config && (
-              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#c5a059]/15 border border-[#c5a059]/40 text-[#f3d27a] font-mono font-semibold">
-                {config.provider.toUpperCase()} &bull; {config.textModel} &bull; {config.keyHint}
-              </span>
-            )}
+            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#c5a059]/15 border border-[#c5a059]/40 text-[#f3d27a] font-mono font-semibold">
+              {dualConfig.configured
+                ? `${dualConfig.activeProvider.toUpperCase()}${
+                    dualConfig.backupProvider
+                      ? ` + ${dualConfig.backupProvider.toUpperCase()} BACKUP`
+                      : ' + BUILT-IN BACKUP'
+                  }`
+                : 'BUILT-IN EDITORIAL WRITER (NO KEY REQUIRED)'}
+            </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold font-serif text-[#c5a059] mt-1 flex items-center gap-2">
             <Sparkles size={24} />
-            AI Blog &amp; Image Studio
+            AI Blog &amp; Editorial Studio
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/admin/ai?setup=true"
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-[#c5a059]/40 text-[#f3d27a] hover:text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5"
+          <button
+            type="button"
+            onClick={() => setShowKeysModal(true)}
+            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-[#c5a059]/50 text-[#f3d27a] hover:text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shadow-sm"
           >
             <Settings size={13} />
-            API Key &amp; Models
-          </Link>
+            AI Keys (OpenAI + Gemini)
+          </button>
           <Link
             href="/blogs"
             target="_blank"
@@ -1067,6 +957,109 @@ export default function AdminAiStudioPage() {
         </div>
       )}
 
+      {/* AI Editorial Suite Mode Switcher */}
+      <div className="mb-6 flex flex-wrap items-center gap-2 bg-slate-900/75 border border-slate-800 p-1.5 rounded-2xl">
+        <button
+          type="button"
+          onClick={() => setStudioTab('quick')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            studioTab === 'quick'
+              ? 'bg-gradient-to-r from-[#c5a059] to-[#d4af37] text-black shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+          }`}
+        >
+          <Zap size={14} /> 1-Click Publisher
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('qa')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            studioTab === 'qa'
+              ? 'bg-blue-500 text-white shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+          }`}
+        >
+          <HelpCircle size={14} /> Q&amp;A to Blog Builder
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('scheduler')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            studioTab === 'scheduler'
+              ? 'bg-purple-500 text-white shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+          }`}
+        >
+          <CalendarClock size={14} /> Auto-Post Scheduler
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('library')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            studioTab === 'library'
+              ? 'bg-emerald-500 text-black shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+          }`}
+        >
+          <BookOpen size={14} /> Blog Library
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('chat')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            studioTab === 'chat'
+              ? 'bg-slate-100 text-black shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+          }`}
+        >
+          <MessageSquare size={14} /> AI Chat &amp; Images ({sessions.length})
+        </button>
+      </div>
+
+      {/* Mode 1: Fast 1-Click AI Blog Publisher */}
+      {studioTab === 'quick' && (
+        <QuickPublishPanel
+          onOpenEditor={(draft, initialTab = 'preview') =>
+            setPreviewEditor({ draft, initialTab })
+          }
+          onNotify={showToast}
+          onLibraryChanged={() => setLibraryRefresh((n) => n + 1)}
+        />
+      )}
+
+      {/* Mode 2: AI Q&A Studio (6 Questions -> Preview -> Reorder -> Publish/Preview) */}
+      {studioTab === 'qa' && (
+        <QaBuilderPanel
+          onOpenEditor={(draft, initialTab = 'preview') =>
+            setPreviewEditor({ draft, initialTab })
+          }
+          onNotify={showToast}
+          onLibraryChanged={() => setLibraryRefresh((n) => n + 1)}
+        />
+      )}
+
+      {/* Mode 3: Auto-Post Scheduler (Recurring + Future Date Queue) */}
+      {studioTab === 'scheduler' && (
+        <AutoSchedulerPanel
+          onNotify={showToast}
+          onLibraryChanged={() => setLibraryRefresh((n) => n + 1)}
+        />
+      )}
+
+      {/* Mode 4: Full All-in-One Blog Library Controls */}
+      {studioTab === 'library' && (
+        <BlogLibraryPanel
+          refreshSignal={libraryRefresh}
+          onOpenEditor={(draft, initialTab = 'edit') =>
+            setPreviewEditor({ draft, initialTab })
+          }
+          onNotify={showToast}
+        />
+      )}
+
+      {/* Mode 5: Existing Full AI Chat & Standalone Image Studio */}
+      {studioTab === 'chat' && (
+        <>
       {/* Mobile History Drawer Toggle (outside grid so it never stretches vertically) */}
       <div className="lg:hidden mb-3 flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-xl px-4 py-2.5">
         <button
@@ -1932,288 +1925,72 @@ export default function AdminAiStudioPage() {
           </div>
         </main>
       </div>
+        </>
+      )}
 
-      {/* Edit Before Publishing Modal */}
-      {editModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-[#c5a059]/40 rounded-2xl w-full max-w-3xl shadow-2xl my-8 overflow-hidden">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileText size={16} className="text-[#c5a059]" />
-                <h3 className="font-bold text-sm text-white">
-                  Review, Edit &amp; Publish Blog Article
-                </h3>
-              </div>
-              <button
-                onClick={() => setEditModal(null)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleModalPublish}
-              className="p-6 space-y-4 text-xs max-h-[80vh] overflow-y-auto"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    Article Title *
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={editModal.title}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, title: e.target.value })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={editModal.category}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, category: e.target.value })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none"
-                  >
-                    {BLOG_CATEGORIES.filter((c) => c !== 'Auto').map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    Read Time
-                  </label>
-                  <input
-                    type="text"
-                    value={editModal.readTime}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, readTime: e.target.value })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    Author Name
-                  </label>
-                  <input
-                    type="text"
-                    value={editModal.authorName}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, authorName: e.target.value })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    Author Role
-                  </label>
-                  <input
-                    type="text"
-                    value={editModal.authorRole}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, authorRole: e.target.value })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Cover Image + Upload / Regenerate inside modal */}
-              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-slate-300 font-semibold">
-                    Blog Cover Image
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label
-                      className={`px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-[#c5a059]/50 text-white font-bold text-[11px] flex items-center gap-1.5 transition cursor-pointer ${
-                        modalUploadingImg ? 'opacity-50 pointer-events-none' : ''
-                      }`}
-                    >
-                      {modalUploadingImg ? (
-                        <Loader2 size={12} className="animate-spin text-[#c5a059]" />
-                      ) : (
-                        <Upload size={12} className="text-[#c5a059]" />
-                      )}
-                      {modalUploadingImg ? 'Uploading...' : 'Upload Image'}
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0] || null;
-                          e.target.value = '';
-                          handleUploadCoverImage(file, {
-                            target: 'modal',
-                            messageId: editModal.messageId,
-                          });
-                        }}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleModalGenerateImage}
-                      disabled={modalGeneratingImg}
-                      className="px-3 py-1.5 rounded-lg bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-[11px] flex items-center gap-1.5 transition disabled:opacity-50"
-                    >
-                      {modalGeneratingImg ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : (
-                        <Wand2 size={12} />
-                      )}
-                      {modalGeneratingImg ? 'Generating...' : 'Generate New AI Image'}
-                    </button>
-                  </div>
-                </div>
-
-                {editModal.image && (
-                  <div className="relative h-40 w-full rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={editModal.image}
-                      alt="Cover preview"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      Image URL
-                    </label>
-                    <input
-                      type="text"
-                      value={editModal.image}
-                      placeholder="Leave blank to auto-generate a unique topic cover on publish"
-                      onChange={(e) =>
-                        setEditModal({ ...editModal, image: e.target.value })
+      {/* Unified All-in-One Editor + Live Visitor Preview Modal */}
+      {previewEditor && (
+        <BlogPreviewEditorModal
+          draft={previewEditor.draft}
+          initialTab={previewEditor.initialTab}
+          onClose={() => setPreviewEditor(null)}
+          onNotify={showToast}
+          onSaved={(saved) => {
+            if (previewEditor.draft.messageId) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === previewEditor.draft.messageId
+                    ? {
+                        ...m,
+                        publishedBlogId: saved.id,
+                        generatedImage: saved.image,
+                        generatedBlog: m.generatedBlog
+                          ? {
+                              ...m.generatedBlog,
+                              title: saved.title,
+                              slug: saved.slug,
+                              image: saved.image,
+                            }
+                          : null,
                       }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-mono text-[11px] outline-none placeholder-slate-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      AI Image Prompt (for regeneration)
-                    </label>
-                    <input
-                      type="text"
-                      value={editModal.imagePrompt}
-                      onChange={(e) =>
-                        setEditModal({ ...editModal, imagePrompt: e.target.value })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 text-[11px] outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
+                    : m
+                )
+              );
+            }
+            setPreviewEditor(null);
+            setLibraryRefresh((n) => n + 1);
+            showToast(
+              'success',
+              saved.published
+                ? `"${saved.title}" is now LIVE on /blogs!`
+                : `"${saved.title}" saved as Draft.`
+            );
+          }}
+        />
+      )}
 
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">
-                  Excerpt (Card Summary) *
-                </label>
-                <textarea
-                  required
-                  rows={2}
-                  value={editModal.excerpt}
-                  onChange={(e) =>
-                    setEditModal({ ...editModal, excerpt: e.target.value })
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">
-                  Executive Takeaways (One per line)
-                </label>
-                <textarea
-                  rows={3}
-                  value={editModal.takeawaysText}
-                  onChange={(e) =>
-                    setEditModal({ ...editModal, takeawaysText: e.target.value })
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">
-                  Full Article Content (Separate paragraphs with a blank line) *
-                </label>
-                <textarea
-                  required
-                  rows={8}
-                  value={editModal.content}
-                  onChange={(e) =>
-                    setEditModal({ ...editModal, content: e.target.value })
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg px-3 py-2 text-white outline-none leading-relaxed"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-6 pt-2">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200 font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={editModal.published}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, published: e.target.checked })
-                    }
-                    className="h-4 w-4 accent-[#c5a059]"
-                  />
-                  Publish Live Immediately on /blogs
-                </label>
-
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200 font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={editModal.featured}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, featured: e.target.checked })
-                    }
-                    className="h-4 w-4 accent-[#c5a059]"
-                  />
-                  <Star size={13} className="text-[#c5a059]" /> Mark as Featured Article
-                </label>
-              </div>
-
-              <div className="pt-4 border-t border-slate-800 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setEditModal(null)}
-                  className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={modalSaving}
-                  className="px-6 py-2.5 rounded-lg bg-gradient-to-r from-[#c5a059] to-[#d4af37] hover:from-[#d4af37] hover:to-[#e5c158] text-black font-bold uppercase tracking-wider shadow transition flex items-center gap-2 disabled:opacity-50"
-                >
-                  {modalSaving && <Loader2 size={14} className="animate-spin" />}
-                  {editModal.published ? 'Publish to Blog Page' : 'Save as Draft'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* Inline Dual AI Keys Manager Modal */}
+      {showKeysModal && (
+        <DualAiKeysModal
+          config={dualConfig}
+          onClose={() => setShowKeysModal(false)}
+          onNotify={showToast}
+          onUpdated={(nextDual) => {
+            setDualConfig(nextDual);
+            const primary =
+              nextDual.primaryProvider === 'openai'
+                ? nextDual.providers.openai
+                : nextDual.providers.gemini;
+            if (primary.configured) {
+              setConfig({
+                provider: nextDual.primaryProvider,
+                keyHint: primary.keyHint,
+                textModel: primary.textModel,
+                imageModel: primary.imageModel,
+              });
+            }
+          }}
+        />
       )}
 
       {/* Fullscreen Image Lightbox */}

@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
+import { maybeTriggerBackgroundScheduler } from '@/lib/aiScheduler';
 
 export async function GET(request: NextRequest) {
   try {
+    // Non-blocking throttled nudge for any due scheduled posts
+    maybeTriggerBackgroundScheduler();
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category')?.trim();
     const search = searchParams.get('search')?.trim();
@@ -56,6 +59,21 @@ export async function GET(request: NextRequest) {
         }
       }
 
+      let tags: string[] = [];
+      if (blog.tags) {
+        try {
+          const parsedTags = JSON.parse(blog.tags);
+          if (Array.isArray(parsedTags)) {
+            tags = parsedTags.map((t) => String(t).trim()).filter(Boolean);
+          }
+        } catch {
+          tags = blog.tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+        }
+      }
+
       const contentParagraphs = blog.content
         .split('\n\n')
         .map((p) => p.trim())
@@ -85,6 +103,7 @@ export async function GET(request: NextRequest) {
         image: safeImage,
         date: blog.createdAt ? blog.createdAt.toISOString() : new Date().toISOString(),
         takeaways,
+        tags,
         contentParagraphs,
       };
     });

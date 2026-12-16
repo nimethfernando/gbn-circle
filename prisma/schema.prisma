@@ -21,6 +21,7 @@ model Blog {
   excerpt     String   @db.Text
   content     String   @db.LongText    // Full article body
   takeaways   String?  @db.Text
+  tags        String?  @db.Text        // JSON array of SEO tags
   image       String   @db.Text
   category    String   @default("Networking & Trust")
   readTime    String   @default("5 min read")
@@ -120,14 +121,53 @@ model Member {
 }
 
 model AiConfig {
-  id              String   @id @default("default")
-  provider        String   @default("gemini")
-  encryptedApiKey String   @db.Text
-  keyHint         String   @default("")
-  textModel       String   @default("gemini-2.5-flash")
-  imageModel      String   @default("gemini-2.5-flash-image")
-  customBaseUrl   String?  @db.Text
+  id                 String   @id @default("default")
+  provider           String   @default("gemini")
+  encryptedApiKey    String   @default("") @db.Text
+  keyHint            String   @default("")
+  textModel          String   @default("gemini-3.5-flash-lite")
+  imageModel         String   @default("gemini-3.1-flash-image")
+  customBaseUrl      String?  @db.Text
+  openaiEncryptedKey String?  @db.Text
+  openaiKeyHint      String   @default("")
+  openaiTextModel    String   @default("gpt-4o-mini")
+  openaiImageModel   String   @default("gpt-image-1")
+  geminiEncryptedKey String?  @db.Text
+  geminiKeyHint      String   @default("")
+  geminiTextModel    String   @default("gemini-3.5-flash-lite")
+  geminiImageModel   String   @default("gemini-3.1-flash-image")
+  updatedAt          DateTime @updatedAt
+}
+
+model AiScheduleConfig {
+  id                String    @id @default("default")
+  enabled           Boolean   @default(false)
+  mode              String    @default("interval")
+  intervalHours     Int       @default(24)
+  dailyTimes        String    @default("09:00")
+  timezoneOffsetMin Int       @default(330)
+  defaultCategory   String    @default("Auto")
+  autoPublish       Boolean   @default(true)
+  topicPool         String?   @db.LongText
+  lastRunAt         DateTime?
+  nextRunAt         DateTime?
+  updatedAt         DateTime  @updatedAt
+}
+
+model AiScheduledPost {
+  id              String   @id @default(cuid())
+  topic           String
+  instructions    String?  @db.Text
+  category        String   @default("Auto")
+  autoPublish     Boolean  @default(true)
+  scheduledFor    DateTime
+  status          String   @default("PENDING")
+  publishedBlogId String?
+  errorMessage    String?  @db.Text
+  createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+
+  @@index([status, scheduledFor])
 }
 
 model AiChatSession {

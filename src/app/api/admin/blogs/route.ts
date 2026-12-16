@@ -1,15 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
-
-function generateSlug(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
+import {
+  cleanHeadline,
+  deriveTags,
+  generateUniqueBlogSlug,
+  sanitizeHumanProse,
+} from '@/lib/editorialEngine';
 
 export async function GET(request: NextRequest) {
   try {
@@ -79,6 +76,7 @@ export async function POST(request: NextRequest) {
       excerpt,
       content,
       takeaways,
+      tags,
       image,
       category = 'Networking & Trust',
       readTime = '5 min read',
@@ -95,32 +93,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let slug = customSlug?.trim() ? generateSlug(customSlug) : generateSlug(title);
-    if (!slug) {
-      slug = `blog-${Date.now()}`;
-    }
-
-    // Check if slug already exists
-    const existing = await prisma.blog.findUnique({ where: { slug } });
-    if (existing) {
-      slug = `${slug}-${Date.now().toString().slice(-4)}`;
-    }
+    const cleanedTitle = cleanHeadline(title);
+    const cleanedExcerpt = sanitizeHumanProse(excerpt, false);
+    const cleanedContent = sanitizeHumanProse(content, true);
+    const slug = await generateUniqueBlogSlug(customSlug?.trim() || cleanedTitle);
 
     // Format takeaways as string if array
     let formattedTakeaways: string | null = null;
     if (Array.isArray(takeaways)) {
-      formattedTakeaways = JSON.stringify(takeaways);
+      formattedTakeaways = JSON.stringify(
+        takeaways.map((t) => sanitizeHumanProse(String(t), false)).filter(Boolean)
+      );
     } else if (typeof takeaways === 'string' && takeaways.trim()) {
       formattedTakeaways = takeaways.trim();
     }
 
+    let rawTags: string[] = [];
+    if (Array.isArray(tags)) {
+      rawTags = tags.map((t) => String(t));
+    } else if (typeof tags === 'string' && tags.trim()) {
+      rawTags = tags.split(',').map((t) => t.trim());
+    }
+    const finalTags = deriveTags(cleanedTitle, category.trim(), rawTags);
+
     const newBlog = await prisma.blog.create({
       data: {
-        title: title.trim(),
+        title: cleanedTitle,
         slug,
-        excerpt: excerpt.trim(),
-        content: content.trim(),
+        excerpt: cleanedExcerpt,
+        content: cleanedContent,
         takeaways: formattedTakeaways,
+        tags: JSON.stringify(finalTags),
         image: image?.trim() || '/vision-wide-Dafp-BMf.jpg',
         category: category.trim(),
         readTime: readTime.trim(),

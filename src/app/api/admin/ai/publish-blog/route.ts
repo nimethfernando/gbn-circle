@@ -1,33 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireAdminAuth } from '@/lib/aiConfigHelper';
+import { GeneratedBlogDraft } from '@/lib/aiProviders';
 import {
-  getDecryptedAiConfig,
-  requireAdminAuth,
-} from '@/lib/aiConfigHelper';
-import {
-  GeneratedBlogDraft,
-  generateAiImage,
-  generateFallbackTopicImage,
-  generateSlug,
-} from '@/lib/aiProviders';
+  cleanHeadline,
+  deriveTags,
+  estimateReadTime,
+  generateCoverImageWithFailover,
+  generateUniqueBlogSlug,
+  sanitizeHumanProse,
+} from '@/lib/editorialEngine';
 
 export const runtime = 'nodejs';
-
-const FALLBACK_COVERS = [
-  '/vision-wide-Dafp-BMf.jpg',
-  '/event-global-CKOLaEg2 (1).jpg',
-  '/event-networking-BdmXOEy2 (1).jpg',
-  '/event-leadership-C1eE1_9Q (1).jpg',
-  '/event-leadership-C1eE1_9Q.jpg',
-];
-
-function pickFallbackCoverForSlug(slug: string): string {
-  let hash = 0;
-  for (let i = 0; i < slug.length; i++) {
-    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
-  }
-  return FALLBACK_COVERS[hash % FALLBACK_COVERS.length];
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -40,16 +24,18 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const {
+      blogId,
       messageId,
       title,
       slug: customSlug,
       excerpt,
       content,
       takeaways,
+      tags,
       image,
       imagePrompt,
       category = 'Networking & Trust',
-      readTime = '5 min read',
+      readTime,
       authorName = 'GBN Executive Board',
       authorRole = 'Global Business Network Leadership',
       published = true,
@@ -66,79 +52,89 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let slug = customSlug?.trim() ? generateSlug(customSlug) : generateSlug(title);
-    if (!slug) {
-      slug = `ai-article-${Date.now()}`;
-    }
+    const cleanedTitle = cleanHeadline(title);
+    const cleanedExcerpt = sanitizeHumanProse(excerpt, false);
+    const cleanedContent = sanitizeHumanProse(content, true);
+    const cleanedCategory = String(category).trim() || 'Networking & Trust';
+    const computedReadTime =
+      typeof readTime === 'string' && readTime.trim()
+        ? readTime.trim()
+        : estimateReadTime(cleanedContent);
 
-    const existingSlug = await prisma.blog.findUnique({ where: { slug } });
-    if (existingSlug) {
-      slug = `${slug}-${Date.now().toString().slice(-4)}`;
-    }
+    const uniqueSlug = await generateUniqueBlogSlug(
+      customSlug?.trim() || cleanedTitle,
+      typeof blogId === 'string' ? blogId : undefined
+    );
 
     let formattedTakeaways: string | null = null;
+    let takeawaysList: string[] = [];
     if (Array.isArray(takeaways)) {
-      const cleaned = takeaways.map((t) => String(t).trim()).filter(Boolean);
-      if (cleaned.length > 0) {
-        formattedTakeaways = JSON.stringify(cleaned);
-      }
-    } else if (typeof takeaways === 'string' && takeaways.trim()) {
-      const lines = takeaways
-        .split('\n')
-        .map((t) => t.trim())
+      takeawaysList = takeaways
+        .map((t) => sanitizeHumanProse(String(t), false).replace(/^[•\-*]\s*/, '').trim())
         .filter(Boolean);
-      formattedTakeaways = lines.length > 0 ? JSON.stringify(lines) : null;
+    } else if (typeof takeaways === 'string' && takeaways.trim()) {
+      takeawaysList = takeaways
+        .split('\n')
+        .map((t) => sanitizeHumanProse(t, false).replace(/^[•\-*]\s*/, '').trim())
+        .filter(Boolean);
     }
+    if (takeawaysList.length > 0) {
+      formattedTakeaways = JSON.stringify(takeawaysList);
+    }
+
+    let rawTags: string[] = [];
+    if (Array.isArray(tags)) {
+      rawTags = tags.map((t) => String(t));
+    } else if (typeof tags === 'string' && tags.trim()) {
+      rawTags = tags.split(',').map((t) => t.trim());
+    }
+    const finalTags = deriveTags(cleanedTitle, cleanedCategory, rawTags);
 
     let finalImage = typeof image === 'string' ? image.trim() : '';
 
-    // If no unique cover image was attached, automatically generate a topic-specific cover visual
+    // If no cover image was attached, automatically generate a bespoke topic visual (with 4-tier SVG guarantee)
     if (!finalImage) {
       const topicPrompt =
         typeof imagePrompt === 'string' && imagePrompt.trim()
           ? imagePrompt.trim()
-          : `Editorial photography representing "${title.trim()}" (${String(category).trim()}): ${excerpt.trim().slice(0, 140)}. Authentic real-world scene, dramatic lighting, full-bleed, no text`;
+          : `Editorial photography representing "${cleanedTitle}" (${cleanedCategory}): ${cleanedExcerpt.slice(0, 140)}. Authentic real-world scene, dramatic lighting, full-bleed, no text`;
 
-      try {
-        const config = await getDecryptedAiConfig();
-        if (config) {
-          const generated = await generateAiImage({
-            provider: config.provider,
-            apiKey: config.apiKey,
-            imageModel: config.imageModel,
-            customBaseUrl: config.customBaseUrl,
-            prompt: topicPrompt,
-            aspectRatio: '16:9',
-          });
-          finalImage = generated.imageUrl;
-        } else {
-          const generated = await generateFallbackTopicImage(topicPrompt, '16:9');
-          finalImage = generated.imageUrl;
-        }
-      } catch (autoImgErr) {
-        console.warn('Auto cover image generation on publish failed, using varied fallback:', autoImgErr);
-        finalImage = pickFallbackCoverForSlug(slug);
-      }
+      const generated = await generateCoverImageWithFailover({
+        prompt: topicPrompt,
+        title: cleanedTitle,
+        category: cleanedCategory,
+        aspectRatio: '16:9',
+      });
+      finalImage = generated.imageUrl;
     }
 
-    const newBlog = await prisma.blog.create({
-      data: {
-        title: title.trim(),
-        slug,
-        excerpt: excerpt.trim(),
-        content: content.trim(),
-        takeaways: formattedTakeaways,
-        image: finalImage,
-        category: String(category).trim() || 'Networking & Trust',
-        readTime: String(readTime).trim() || '5 min read',
-        authorName: String(authorName).trim() || 'GBN Executive Board',
-        authorRole: String(authorRole).trim() || 'Global Business Network Leadership',
-        published: Boolean(published),
-        featured: Boolean(featured),
-      },
-    });
+    const blogPayload = {
+      title: cleanedTitle,
+      slug: uniqueSlug,
+      excerpt: cleanedExcerpt,
+      content: cleanedContent,
+      takeaways: formattedTakeaways,
+      tags: JSON.stringify(finalTags),
+      image: finalImage,
+      category: cleanedCategory,
+      readTime: computedReadTime,
+      authorName: String(authorName).trim() || 'GBN Executive Board',
+      authorRole: String(authorRole).trim() || 'Global Business Network Leadership',
+      published: Boolean(published),
+      featured: Boolean(featured),
+    };
 
-    // Link published blog ID back to the AI chat history message (and save final edited draft)
+    const savedBlog =
+      typeof blogId === 'string' && blogId.trim()
+        ? await prisma.blog.update({
+            where: { id: blogId.trim() },
+            data: blogPayload,
+          })
+        : await prisma.blog.create({
+            data: blogPayload,
+          });
+
+    // Link published blog ID back to the AI chat history message (if published from Chat Studio)
     if (typeof messageId === 'string' && messageId.trim()) {
       const existingMsg = await prisma.aiChatMessage.findUnique({
         where: { id: messageId.trim() },
@@ -152,16 +148,17 @@ export async function POST(req: NextRequest) {
             : null;
           updatedBlog = {
             ...(prev || {}),
-            title: newBlog.title,
-            slug: newBlog.slug,
-            excerpt: newBlog.excerpt,
-            content: newBlog.content,
-            takeaways: formattedTakeaways ? JSON.parse(formattedTakeaways) : [],
-            category: newBlog.category,
-            readTime: newBlog.readTime,
-            authorName: newBlog.authorName,
-            authorRole: newBlog.authorRole,
-            image: newBlog.image,
+            title: savedBlog.title,
+            slug: savedBlog.slug,
+            excerpt: savedBlog.excerpt,
+            content: savedBlog.content,
+            takeaways: takeawaysList,
+            tags: finalTags,
+            category: savedBlog.category,
+            readTime: savedBlog.readTime,
+            authorName: savedBlog.authorName,
+            authorRole: savedBlog.authorRole,
+            image: savedBlog.image,
           };
         } catch {
           updatedBlog = null;
@@ -170,9 +167,9 @@ export async function POST(req: NextRequest) {
         await prisma.aiChatMessage.update({
           where: { id: messageId.trim() },
           data: {
-            publishedBlogId: newBlog.id,
+            publishedBlogId: savedBlog.id,
             ...(updatedBlog ? { generatedBlog: JSON.stringify(updatedBlog) } : {}),
-            ...(newBlog.image ? { generatedImage: newBlog.image } : {}),
+            ...(savedBlog.image ? { generatedImage: savedBlog.image } : {}),
           },
         });
       }
@@ -181,12 +178,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        message: published
+        message: savedBlog.published
           ? 'Blog article published live to the Blog Page!'
           : 'Blog article saved as draft in Blogs CMS!',
-        data: newBlog,
+        data: savedBlog,
       },
-      { status: 201 }
+      { status: blogId ? 200 : 201 }
     );
   } catch (error) {
     console.error('Error publishing AI blog:', error);

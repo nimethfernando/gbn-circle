@@ -161,13 +161,13 @@ function AdminAiSetupContent() {
         const json = await res.json();
         if (ignore) return;
 
-        if (json.success && json.configured && json.data) {
-          // If key is already configured and admin didn't explicitly open settings, redirect straight to AI Studio
-          if (!forceSetup) {
-            router.replace('/admin/ai/studio');
-            return;
-          }
+        if (!forceSetup) {
+          // Always open AI Studio directly — works with OpenAI, Gemini, Dual Failover, OR Built-in Safety Writer!
+          router.replace('/admin/ai/studio');
+          return;
+        }
 
+        if (json.success && json.configured && json.data) {
           const cfg = json.data as StoredConfig;
           setExistingConfig(cfg);
           const p: ProviderId =
@@ -387,15 +387,13 @@ function AdminAiSetupContent() {
         </div>
 
         <div className="flex items-center gap-2.5 self-start sm:self-center">
-          {existingConfig && (
-            <Link
-              href="/admin/ai/studio"
-              className="px-4 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black text-xs font-bold uppercase tracking-wider rounded-lg transition-all flex items-center gap-1.5 shadow"
-            >
-              <ArrowLeft size={14} />
-              Back to AI Studio
-            </Link>
-          )}
+          <Link
+            href="/admin/ai/studio"
+            className="px-4 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black text-xs font-bold uppercase tracking-wider rounded-lg transition-all flex items-center gap-1.5 shadow"
+          >
+            <ArrowLeft size={14} />
+            Open AI Studio
+          </Link>
           <button
             onClick={() => setShowChangePassword(true)}
             className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-[#c5a059]/40 text-slate-300 hover:text-white text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 shadow-sm"

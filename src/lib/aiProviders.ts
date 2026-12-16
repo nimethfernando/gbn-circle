@@ -9,6 +9,7 @@ export interface GeneratedBlogDraft {
   excerpt: string;
   content: string;
   takeaways: string[];
+  tags?: string[];
   category: string;
   readTime: string;
   authorName: string;
@@ -52,10 +53,10 @@ export const DEFAULT_MODELS: Record<
   gemini: {
     text: [
       'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
       'gemini-3-flash-preview',
-      'gemini-3-pro-preview',
+      'gemini-3.1-flash-lite',
       'gemini-2.5-flash',
-      'gemini-2.5-pro',
     ],
     image: [
       'gemini-3.1-flash-image',
@@ -183,14 +184,26 @@ async function fetchGeminiModels(apiKey: string): Promise<{
 
     const scoreTextModel = (name: string): number => {
       const lower = name.toLowerCase();
+      // Fast, actively supported Gemini 3.5 / 3 Flash models always rank first for responsive editorial generation
+      if (lower === 'gemini-3.5-flash') return 9000;
+      if (lower === 'gemini-3.5-flash-lite') return 8900;
+      if (lower === 'gemini-3-flash-preview') return 8800;
+      if (lower === 'gemini-3.1-flash-lite') return 8700;
+
       let score = extractVersionScore(lower) * 10;
-      // Prefer general-purpose flash / flash-lite / pro models
-      if (lower.includes('flash') && !lower.includes('lite')) score += 40;
-      else if (lower.includes('flash-lite')) score += 35;
-      else if (lower.includes('pro')) score += 30;
-      // Slightly prefer GA / non-dated aliases over dated snapshots or experimental tags
+      // Prefer general-purpose flash / flash-lite models over heavy codename or thinking variants
+      if (lower.includes('flash') && !lower.includes('lite')) score += 60;
+      else if (lower.includes('flash-lite')) score += 55;
+      else if (lower.includes('pro')) score += 20;
       if (!/\d{3,4}$/.test(lower) && !lower.includes('-exp')) score += 10;
-      if (lower.includes('thinking') || lower.includes('exp')) score -= 15;
+      if (
+        lower.includes('thinking') ||
+        lower.includes('exp') ||
+        lower.includes('argon') ||
+        lower.includes('omni')
+      ) {
+        score -= 1500;
+      }
       return score;
     };
 
@@ -391,27 +404,37 @@ export async function validateProviderKey(
 
 function buildBlogSystemInstruction(
   preferredCategory?: string,
-  preferredAuthor?: string
+  preferredAuthor?: string,
+  recentTitles?: string[]
 ): string {
+  const dedupBlock =
+    recentTitles && recentTitles.length > 0
+      ? `\n\nRECENTLY PUBLISHED ARTICLES (DO NOT REPEAT OR CLOSELY ECHO ANY OF THESE HEADLINES, ANGLES, OR OPENING HOOKS):\n${recentTitles
+          .slice(0, 20)
+          .map((t, i) => `${i + 1}. ${t}`)
+          .join('\n')}\n`
+      : '';
+
   return `You are the Senior Editorial Director & Executive Ghostwriter for GBN Circle (Global Business Network) — an invitation-only global circle of founders, MDs, enterprise CXOs, and cross-border business leaders connecting India, the UAE, Georgia/Caucasus, and global trade hubs.
 
-Your task is to generate or refine publication-ready executive blog articles for the GBN Circle Blog Page (/blogs).
+Your task is to generate or refine publication-ready, genuinely human-sounding executive blog articles for the GBN Circle Blog Page (/blogs).${dedupBlock}
 
 STRICT OUTPUT FORMAT:
 You MUST return ONLY a valid JSON object matching this exact structure:
 {
   "assistantReply": "A brief, warm 1-2 sentence summary telling the admin what you wrote or updated, plus a suggestion for any next edit or cover image.",
   "blog": {
-    "title": "Compelling executive article headline (60-100 chars)",
+    "title": "Compelling, fresh executive article headline (60-95 chars, never start with 'Write a blog about' or generic filler)",
     "slug": "url-friendly-kebab-case-slug",
     "excerpt": "Crisp 2-sentence executive summary for the blog card (160-240 chars)",
-    "content": "Full editorial article body of 5 to 7 rich, substantive paragraphs separated by double newlines (\\n\\n). Write in clean, authoritative executive prose WITHOUT markdown symbols like **, ##, or bullet hyphens inside content.",
+    "content": "Full editorial article body of 5 to 7 rich, substantive paragraphs separated by double newlines (\\n\\n). Include 2-3 clean standalone section headings on their own lines (plain text, NO markdown hashes ##, NO **bold stars**, NO underscores, NO backticks). Write in natural, authoritative human editorial prose.",
     "takeaways": [
-      "Sharp executive takeaway #1 (1-2 sentences)",
-      "Sharp executive takeaway #2 (1-2 sentences)",
-      "Sharp executive takeaway #3 (1-2 sentences)"
+      "Sharp executive takeaway #1 (1-2 sentences, plain text, no markdown stars)",
+      "Sharp executive takeaway #2 (1-2 sentences, plain text, no markdown stars)",
+      "Sharp executive takeaway #3 (1-2 sentences, plain text, no markdown stars)"
     ],
-    "category": "Choose ONE from: ${BLOG_CATEGORIES.join(', ')}${preferredCategory ? ` (Admin requested: ${preferredCategory})` : ''}",
+    "tags": ["Tag 1", "Tag 2", "Tag 3", "Tag 4"],
+    "category": "Choose ONE from: ${BLOG_CATEGORIES.join(', ')}${preferredCategory && preferredCategory !== 'Auto' ? ` (Admin requested: ${preferredCategory})` : ''}",
     "readTime": "e.g. 6 min read",
     "authorName": "${preferredAuthor || 'GBN Executive Board'}",
     "authorRole": "Global Business Network Leadership",
@@ -420,7 +443,8 @@ You MUST return ONLY a valid JSON object matching this exact structure:
 }
 
 RULES:
-- Maintain GBN Circle's elevated, authoritative, non-salesy tone focused on high-trust peer networks, cross-border commerce, leadership wisdom, and strategic partnerships.
+- Maintain GBN Circle's elevated, authoritative, human-edited tone focused on high-trust peer networks, cross-border commerce, leadership wisdom, and strategic partnerships.
+- NEVER use markdown formatting symbols (**, __, *, #, \`, or code fences) inside title, excerpt, takeaways, or content.
 - If the admin asks to revise, shorten, expand, or change a previously generated blog draft in the conversation, preserve the parts they liked and apply their requested changes cleanly to the full JSON blog object.
 - Never wrap output in extra prose outside the JSON object.`;
 }
@@ -532,6 +556,20 @@ function normalizeBlogDraft(
       ? rawBlog.authorRole.trim()
       : 'Global Business Network Leadership';
 
+  let tags: string[] = [];
+  if (Array.isArray(rawBlog.tags)) {
+    tags = rawBlog.tags
+      .map((t) => String(t).replace(/^#/, '').trim())
+      .filter(Boolean)
+      .slice(0, 6);
+  } else if (typeof rawBlog.tags === 'string') {
+    tags = rawBlog.tags
+      .split(',')
+      .map((t) => t.replace(/^#/, '').trim())
+      .filter(Boolean)
+      .slice(0, 6);
+  }
+
   const imagePrompt =
     typeof rawBlog.imagePrompt === 'string' && rawBlog.imagePrompt.trim()
       ? rawBlog.imagePrompt.trim()
@@ -543,11 +581,154 @@ function normalizeBlogDraft(
     excerpt,
     content,
     takeaways,
+    tags,
     category,
     readTime,
     authorName,
     authorRole,
     imagePrompt,
+  };
+}
+
+/**
+ * Lightweight structured JSON / text completion helper across Gemini, OpenAI, and Custom providers.
+ */
+export async function invokeProviderCompletion(params: {
+  provider: AiProviderType;
+  apiKey: string;
+  textModel: string;
+  customBaseUrl?: string | null;
+  systemInstruction: string;
+  userPrompt: string;
+  expectJson?: boolean;
+}): Promise<{ rawText: string; parsedJson: Record<string, unknown> | null; modelUsed: string }> {
+  const {
+    provider,
+    apiKey,
+    textModel,
+    customBaseUrl,
+    systemInstruction,
+    userPrompt,
+    expectJson = true,
+  } = params;
+
+  let rawText = '';
+  let modelUsed = textModel;
+
+  if (provider === 'gemini') {
+    const callGemini = async (modelId: string) => {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelId
+      )}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.7,
+            ...(expectJson ? { responseMimeType: 'application/json' } : {}),
+          },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        error?: { message?: string };
+      };
+      return { ok: res.ok, status: res.status, json };
+    };
+
+    const tried = new Set<string>([modelUsed]);
+    let response = await callGemini(modelUsed);
+
+    if (
+      !response.ok &&
+      (response.status === 404 ||
+        response.status === 400 ||
+        response.status === 403 ||
+        /no longer available|deprecated|not found|not supported/i.test(
+          response.json?.error?.message || ''
+        ))
+    ) {
+      const discovery = await fetchGeminiModels(apiKey);
+      const candidates = [...discovery.textModels, ...DEFAULT_MODELS.gemini.text].filter(
+        (m, i, arr) => m && !tried.has(m) && arr.indexOf(m) === i
+      );
+      for (const candidate of candidates.slice(0, 5)) {
+        tried.add(candidate);
+        const attempt = await callGemini(candidate);
+        if (attempt.ok) {
+          modelUsed = candidate;
+          response = attempt;
+          break;
+        }
+      }
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        response.json?.error?.message || `Gemini API error (HTTP ${response.status})`
+      );
+    }
+
+    const parts = response.json?.candidates?.[0]?.content?.parts || [];
+    rawText = parts
+      .map((p) => p.text || '')
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  } else {
+    const baseUrl =
+      provider === 'openai'
+        ? 'https://api.openai.com/v1'
+        : normalizeBaseUrl(customBaseUrl);
+
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelUsed,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.7,
+        ...(expectJson && provider === 'openai'
+          ? { response_format: { type: 'json_object' } }
+          : {}),
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      error?: { message?: string };
+    };
+
+    if (!res.ok) {
+      throw new Error(
+        json?.error?.message || `AI provider error (HTTP ${res.status})`
+      );
+    }
+    rawText = (json?.choices?.[0]?.message?.content || '').trim();
+  }
+
+  if (!rawText) {
+    throw new Error('AI provider returned an empty response.');
+  }
+
+  return {
+    rawText,
+    parsedJson: expectJson ? parseJsonResponse(rawText) : null,
+    modelUsed,
   };
 }
 
@@ -565,6 +746,7 @@ export async function generateTextOrBlog(params: {
   latestBlogDraft?: GeneratedBlogDraft | null;
   preferredCategory?: string;
   preferredAuthor?: string;
+  recentTitles?: string[];
 }): Promise<{
   assistantReply: string;
   blog: GeneratedBlogDraft | null;
@@ -581,11 +763,12 @@ export async function generateTextOrBlog(params: {
     latestBlogDraft,
     preferredCategory,
     preferredAuthor,
+    recentTitles,
   } = params;
 
   const systemInstruction =
     mode === 'blog'
-      ? buildBlogSystemInstruction(preferredCategory, preferredAuthor)
+      ? buildBlogSystemInstruction(preferredCategory, preferredAuthor, recentTitles)
       : buildChatSystemInstruction();
 
   // Build compact history (last 10 turns)
@@ -655,7 +838,7 @@ ${prompt}`;
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(35000),
       });
 
       const json = (await res.json().catch(() => ({}))) as {
@@ -771,7 +954,7 @@ ${prompt}`;
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(35000),
     });
 
     const json = (await res.json().catch(() => ({}))) as {
@@ -915,7 +1098,7 @@ async function generateFallbackFluxImage(
   try {
     const res = await fetch(url, {
       method: 'GET',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(12000),
     });
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok || !contentType.startsWith('image/')) {
@@ -958,14 +1141,14 @@ async function fetchTopicEditorialPhoto(
   }
   queriesToTry.push('global city skyline architecture');
 
-  for (const q of queriesToTry) {
+  for (const q of queriesToTry.slice(0, 2)) {
     try {
       const apiUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
         q
-      )}&aspect_ratio=${ratioParam}&license_type=commercial&page_size=18`;
+      )}&aspect_ratio=${ratioParam}&license_type=commercial&page_size=14`;
       const res = await fetch(apiUrl, {
         headers: { 'User-Agent': 'GBNCircle-AIStudio/1.0 (+https://gbncircle.com)' },
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(6000),
       });
       if (!res.ok) continue;
 
@@ -988,12 +1171,12 @@ async function fetchTopicEditorialPhoto(
 
       // Shuffle so each blog gets a distinct image even for similar topics
       const shuffled = [...results].sort(() => Math.random() - 0.5);
-      for (const candidate of shuffled.slice(0, 5)) {
+      for (const candidate of shuffled.slice(0, 3)) {
         if (!candidate.url) continue;
         try {
           const imgRes = await fetch(candidate.url, {
             headers: { 'User-Agent': 'GBNCircle-AIStudio/1.0' },
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(6000),
           });
           const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
           if (
@@ -1155,7 +1338,7 @@ export async function generateAiImage(params: {
                 aspectRatio,
               },
             }),
-            signal: AbortSignal.timeout(45000),
+            signal: AbortSignal.timeout(25000),
           }
         );
 
@@ -1214,7 +1397,7 @@ export async function generateAiImage(params: {
               responseModalities: ['TEXT', 'IMAGE'],
             },
           }),
-          signal: AbortSignal.timeout(45000),
+          signal: AbortSignal.timeout(25000),
         }
       );
 
@@ -1377,7 +1560,7 @@ export async function generateAiImage(params: {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(25000),
     });
 
     const json = (await res.json().catch(() => ({}))) as {

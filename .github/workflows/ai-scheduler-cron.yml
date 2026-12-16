@@ -1,0 +1,21 @@
+name: AI Blog Auto-Post Scheduler Cron
+
+on:
+  schedule:
+    # Check every hour for due scheduled blog posts and recurring auto-post windows
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-scheduler:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger GBN Circle Auto-Post Scheduler
+        run: |
+          DOMAIN="${{ secrets.HOSTINGER_DOMAIN }}"
+          if [ -z "$DOMAIN" ]; then
+            DOMAIN="gbncircle.com"
+          fi
+          URL="https://${DOMAIN}/api/cron/ai-scheduler"
+          echo "Triggering AI Auto-Post Scheduler at ${URL}..."
+          curl -fsSL --max-time 120 -X POST "$URL" || true

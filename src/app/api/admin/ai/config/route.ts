@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { encryptApiKey, maskApiKey } from '@/lib/aiCrypto';
-import { requireAdminAuth, getDecryptedAiConfig } from '@/lib/aiConfigHelper';
+import {
+  requireAdminAuth,
+  getFullAiConfig,
+} from '@/lib/aiConfigHelper';
 import {
   AiProviderType,
   DEFAULT_MODELS,
@@ -9,6 +12,52 @@ import {
 } from '@/lib/aiProviders';
 
 export const runtime = 'nodejs';
+
+function buildConfigResponse(full: Awaited<ReturnType<typeof getFullAiConfig>>) {
+  const active = full.orderedProviders[0] || null;
+  const backup = full.orderedProviders[1] || null;
+
+  return {
+    configured: full.orderedProviders.length > 0,
+    primaryProvider: full.primaryProvider,
+    activeProvider: active?.provider || 'built-in',
+    backupProvider: backup?.provider || null,
+    // Backwards-compatible single-config view
+    data: active
+      ? {
+          provider: active.provider,
+          keyHint: active.keyHint,
+          textModel: active.textModel,
+          imageModel: active.imageModel,
+          customBaseUrl: active.customBaseUrl,
+          updatedAt: active.updatedAt,
+        }
+      : null,
+    // Full dual-AI view
+    providers: {
+      openai: {
+        configured: Boolean(full.openai),
+        keyHint: full.openai?.keyHint || '',
+        textModel: full.openai?.textModel || DEFAULT_MODELS.openai.defaultText,
+        imageModel: full.openai?.imageModel || DEFAULT_MODELS.openai.defaultImage,
+      },
+      gemini: {
+        configured: Boolean(full.gemini),
+        keyHint: full.gemini?.keyHint || '',
+        textModel: full.gemini?.textModel || DEFAULT_MODELS.gemini.defaultText,
+        imageModel: full.gemini?.imageModel || DEFAULT_MODELS.gemini.defaultImage,
+      },
+      custom: {
+        configured: Boolean(full.custom),
+        keyHint: full.custom?.keyHint || '',
+        textModel: full.custom?.textModel || DEFAULT_MODELS.custom.defaultText,
+        imageModel: full.custom?.imageModel || DEFAULT_MODELS.custom.defaultImage,
+        customBaseUrl: full.custom?.customBaseUrl || '',
+      },
+    },
+    defaults: DEFAULT_MODELS,
+  };
+}
 
 export async function GET() {
   try {
@@ -19,31 +68,10 @@ export async function GET() {
       );
     }
 
-    const row = await prisma.aiConfig.findUnique({
-      where: { id: 'default' },
-    });
-
-    if (!row || !row.encryptedApiKey) {
-      return NextResponse.json({
-        success: true,
-        configured: false,
-        data: null,
-        defaults: DEFAULT_MODELS,
-      });
-    }
-
+    const full = await getFullAiConfig();
     return NextResponse.json({
       success: true,
-      configured: true,
-      data: {
-        provider: row.provider,
-        keyHint: row.keyHint,
-        textModel: row.textModel,
-        imageModel: row.imageModel,
-        customBaseUrl: row.customBaseUrl,
-        updatedAt: row.updatedAt,
-      },
-      defaults: DEFAULT_MODELS,
+      ...buildConfigResponse(full),
     });
   } catch (error) {
     console.error('Error fetching AI config:', error);
@@ -64,6 +92,156 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+
+    // Dual-AI Key Management Mode (save/update OpenAI + Gemini keys + primary selection together)
+    if (body.mode === 'dual') {
+      const existingRow = await prisma.aiConfig.findUnique({ where: { id: 'default' } });
+      const primaryProvider: AiProviderType =
+        body.primaryProvider === 'openai' || body.primaryProvider === 'custom'
+          ? body.primaryProvider
+          : 'gemini';
+
+      const warnings: string[] = [];
+
+      let openaiEncryptedKey = existingRow?.openaiEncryptedKey || null;
+      let openaiKeyHint = existingRow?.openaiKeyHint || '';
+      let openaiTextModel =
+        (typeof body.openaiTextModel === 'string' && body.openaiTextModel.trim()) ||
+        existingRow?.openaiTextModel ||
+        DEFAULT_MODELS.openai.defaultText;
+      let openaiImageModel =
+        (typeof body.openaiImageModel === 'string' && body.openaiImageModel.trim()) ||
+        existingRow?.openaiImageModel ||
+        DEFAULT_MODELS.openai.defaultImage;
+
+      if (body.removeOpenai) {
+        openaiEncryptedKey = null;
+        openaiKeyHint = '';
+      } else if (typeof body.openaiApiKey === 'string' && body.openaiApiKey.trim()) {
+        const cleanKey = body.openaiApiKey.trim();
+        const check = await validateProviderKey('openai', cleanKey);
+        if (!check.valid) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: `OpenAI key error: ${check.error || 'Invalid OpenAI API key.'}`,
+            },
+            { status: 400 }
+          );
+        }
+        if (check.warning) warnings.push(check.warning);
+        openaiEncryptedKey = encryptApiKey(cleanKey);
+        openaiKeyHint = maskApiKey(cleanKey);
+        if (!body.openaiTextModel && check.recommendedTextModel) {
+          openaiTextModel = check.recommendedTextModel;
+        }
+        if (!body.openaiImageModel && check.recommendedImageModel) {
+          openaiImageModel = check.recommendedImageModel;
+        }
+      }
+
+      let geminiEncryptedKey = existingRow?.geminiEncryptedKey || null;
+      let geminiKeyHint = existingRow?.geminiKeyHint || '';
+      let geminiTextModel =
+        (typeof body.geminiTextModel === 'string' && body.geminiTextModel.trim()) ||
+        existingRow?.geminiTextModel ||
+        DEFAULT_MODELS.gemini.defaultText;
+      let geminiImageModel =
+        (typeof body.geminiImageModel === 'string' && body.geminiImageModel.trim()) ||
+        existingRow?.geminiImageModel ||
+        DEFAULT_MODELS.gemini.defaultImage;
+
+      if (body.removeGemini) {
+        geminiEncryptedKey = null;
+        geminiKeyHint = '';
+      } else if (typeof body.geminiApiKey === 'string' && body.geminiApiKey.trim()) {
+        const cleanKey = body.geminiApiKey.trim();
+        const check = await validateProviderKey('gemini', cleanKey);
+        if (!check.valid) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: `Google Gemini key error: ${check.error || 'Invalid Gemini API key.'}`,
+            },
+            { status: 400 }
+          );
+        }
+        if (check.warning) warnings.push(check.warning);
+        geminiEncryptedKey = encryptApiKey(cleanKey);
+        geminiKeyHint = maskApiKey(cleanKey);
+        if (!body.geminiTextModel && check.recommendedTextModel) {
+          geminiTextModel = check.recommendedTextModel;
+        }
+        if (!body.geminiImageModel && check.recommendedImageModel) {
+          geminiImageModel = check.recommendedImageModel;
+        }
+      }
+
+      // Mirror primary provider into legacy columns for seamless compatibility
+      const mirrorEnc =
+        primaryProvider === 'openai'
+          ? openaiEncryptedKey || geminiEncryptedKey || ''
+          : geminiEncryptedKey || openaiEncryptedKey || '';
+      const mirrorHint =
+        primaryProvider === 'openai'
+          ? openaiKeyHint || geminiKeyHint || ''
+          : geminiKeyHint || openaiKeyHint || '';
+      const mirrorText =
+        primaryProvider === 'openai' ? openaiTextModel : geminiTextModel;
+      const mirrorImg =
+        primaryProvider === 'openai' ? openaiImageModel : geminiImageModel;
+
+      await prisma.aiConfig.upsert({
+        where: { id: 'default' },
+        create: {
+          id: 'default',
+          provider: primaryProvider,
+          encryptedApiKey: mirrorEnc,
+          keyHint: mirrorHint,
+          textModel: mirrorText,
+          imageModel: mirrorImg,
+          openaiEncryptedKey,
+          openaiKeyHint,
+          openaiTextModel,
+          openaiImageModel,
+          geminiEncryptedKey,
+          geminiKeyHint,
+          geminiTextModel,
+          geminiImageModel,
+        },
+        update: {
+          provider: primaryProvider,
+          encryptedApiKey: mirrorEnc,
+          keyHint: mirrorHint,
+          textModel: mirrorText,
+          imageModel: mirrorImg,
+          openaiEncryptedKey,
+          openaiKeyHint,
+          openaiTextModel,
+          openaiImageModel,
+          geminiEncryptedKey,
+          geminiKeyHint,
+          geminiTextModel,
+          geminiImageModel,
+        },
+      });
+
+      const updatedFull = await getFullAiConfig();
+      return NextResponse.json({
+        success: true,
+        message:
+          updatedFull.orderedProviders.length === 2
+            ? 'Dual AI keys saved! Primary + Automatic Backup failover is active.'
+            : updatedFull.orderedProviders.length === 1
+              ? `AI configuration saved (${updatedFull.orderedProviders[0].provider.toUpperCase()} active, built-in fallback on standby).`
+              : 'AI settings updated (built-in editorial fallback writer is active).',
+        warning: warnings.join(' ') || undefined,
+        redirectTo: '/admin/ai/studio',
+        ...buildConfigResponse(updatedFull),
+      });
+    }
+
+    // Legacy / Single-provider test & save mode (preserves full backwards compatibility)
     const provider: AiProviderType =
       body.provider === 'openai' || body.provider === 'custom'
         ? body.provider
@@ -80,12 +258,17 @@ export async function POST(req: NextRequest) {
       typeof body.imageModel === 'string' ? body.imageModel.trim() : '';
     const testOnly = Boolean(body.testOnly);
 
-    // Allow updating models without re-typing API key if one is already stored for the same provider
+    const existingFull = await getFullAiConfig();
     let effectiveApiKey = rawApiKey;
     if (!effectiveApiKey) {
-      const existing = await getDecryptedAiConfig();
-      if (existing && existing.provider === provider) {
-        effectiveApiKey = existing.apiKey;
+      const existingSlot =
+        provider === 'openai'
+          ? existingFull.openai
+          : provider === 'custom'
+            ? existingFull.custom
+            : existingFull.gemini;
+      if (existingSlot) {
+        effectiveApiKey = existingSlot.apiKey;
       }
     }
 
@@ -106,7 +289,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Validate key against the provider and discover available models
     const validation = await validateProviderKey(
       provider,
       effectiveApiKey,
@@ -149,7 +331,24 @@ export async function POST(req: NextRequest) {
     const encryptedApiKey = encryptApiKey(effectiveApiKey);
     const keyHint = maskApiKey(effectiveApiKey);
 
-    const saved = await prisma.aiConfig.upsert({
+    const providerSlotPatch =
+      provider === 'openai'
+        ? {
+            openaiEncryptedKey: encryptedApiKey,
+            openaiKeyHint: keyHint,
+            openaiTextModel: finalTextModel,
+            openaiImageModel: finalImageModel,
+          }
+        : provider === 'gemini'
+          ? {
+              geminiEncryptedKey: encryptedApiKey,
+              geminiKeyHint: keyHint,
+              geminiTextModel: finalTextModel,
+              geminiImageModel: finalImageModel,
+            }
+          : {};
+
+    await prisma.aiConfig.upsert({
       where: { id: 'default' },
       create: {
         id: 'default',
@@ -159,6 +358,7 @@ export async function POST(req: NextRequest) {
         textModel: finalTextModel,
         imageModel: finalImageModel,
         customBaseUrl,
+        ...providerSlotPatch,
       },
       update: {
         provider,
@@ -167,22 +367,17 @@ export async function POST(req: NextRequest) {
         textModel: finalTextModel,
         imageModel: finalImageModel,
         customBaseUrl,
+        ...providerSlotPatch,
       },
     });
 
+    const updatedFull = await getFullAiConfig();
     return NextResponse.json({
       success: true,
       message: 'AI API key verified and saved. Redirecting to AI Studio...',
       warning: validation.warning,
       redirectTo: '/admin/ai/studio',
-      data: {
-        provider: saved.provider,
-        keyHint: saved.keyHint,
-        textModel: saved.textModel,
-        imageModel: saved.imageModel,
-        customBaseUrl: saved.customBaseUrl,
-        updatedAt: saved.updatedAt,
-      },
+      ...buildConfigResponse(updatedFull),
       availableModels: {
         text: validation.textModels,
         image: validation.imageModels,
@@ -201,7 +396,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: NextRequest) {
   try {
     if (!(await requireAdminAuth())) {
       return NextResponse.json(
@@ -210,13 +405,62 @@ export async function DELETE() {
       );
     }
 
+    const { searchParams } = new URL(req.url);
+    const targetProvider = searchParams.get('provider');
+
+    if (targetProvider === 'openai' || targetProvider === 'gemini') {
+      const existing = await prisma.aiConfig.findUnique({ where: { id: 'default' } });
+      if (existing) {
+        if (targetProvider === 'openai') {
+          await prisma.aiConfig.update({
+            where: { id: 'default' },
+            data: {
+              openaiEncryptedKey: null,
+              openaiKeyHint: '',
+              ...(existing.provider === 'openai'
+                ? {
+                    provider: existing.geminiEncryptedKey ? 'gemini' : 'openai',
+                    encryptedApiKey: existing.geminiEncryptedKey || '',
+                    keyHint: existing.geminiKeyHint || '',
+                  }
+                : {}),
+            },
+          });
+        } else {
+          await prisma.aiConfig.update({
+            where: { id: 'default' },
+            data: {
+              geminiEncryptedKey: null,
+              geminiKeyHint: '',
+              ...(existing.provider === 'gemini'
+                ? {
+                    provider: existing.openaiEncryptedKey ? 'openai' : 'gemini',
+                    encryptedApiKey: existing.openaiEncryptedKey || '',
+                    keyHint: existing.openaiKeyHint || '',
+                  }
+                : {}),
+            },
+          });
+        }
+      }
+
+      const updatedFull = await getFullAiConfig();
+      return NextResponse.json({
+        success: true,
+        message: `${targetProvider === 'openai' ? 'OpenAI' : 'Google Gemini'} API key removed.`,
+        ...buildConfigResponse(updatedFull),
+      });
+    }
+
     await prisma.aiConfig.deleteMany({
       where: { id: 'default' },
     });
 
+    const updatedFull = await getFullAiConfig();
     return NextResponse.json({
       success: true,
-      message: 'AI API key disconnected and removed.',
+      message: 'All AI API keys removed. Built-in editorial fallback writer remains available.',
+      ...buildConfigResponse(updatedFull),
     });
   } catch (error) {
     console.error('Error deleting AI config:', error);

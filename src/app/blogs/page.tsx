@@ -33,6 +33,7 @@ interface Article {
   featured?: boolean;
   content: string[];
   takeaways: string[];
+  tags?: string[];
 }
 
 const FALLBACK_BLOG_IMAGES = [
@@ -302,6 +303,7 @@ export default function BlogsPage() {
             content: string;
             contentParagraphs?: string[];
             takeaways?: string[];
+            tags?: string[];
           }
 
           const mapped: Article[] = (json.data as ApiBlogRecord[]).map((b, idx) => {
@@ -342,6 +344,7 @@ export default function BlogsPage() {
                   ? b.contentParagraphs
                   : [b.content],
               takeaways: b.takeaways || [],
+              tags: Array.isArray(b.tags) ? b.tags : [],
             };
           });
           setArticles(mapped);
@@ -358,7 +361,10 @@ export default function BlogsPage() {
       (activeCategory === 'All' || article.category === activeCategory) &&
       (article.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         article.excerpt.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        article.author.name.toLowerCase().includes(searchQuery.toLowerCase()))
+        article.author.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (article.tags || []).some((t) =>
+          t.toLowerCase().includes(searchQuery.toLowerCase())
+        ))
   );
 
   const featuredArticle = articles.find((a) => a.featured) || articles[0];
@@ -673,6 +679,19 @@ export default function BlogsPage() {
                   <Share2 size={13} /> Share
                 </button>
               </div>
+
+              {readingArticle.tags && readingArticle.tags.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {readingArticle.tags.map((tag, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium"
+                    >
+                      <Tag size={10} className="text-[#b38838] dark:text-[#c5a059]" /> {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Article Image */}
@@ -700,11 +719,24 @@ export default function BlogsPage() {
               </ul>
             </div>
 
-            {/* Main Content Paragraphs */}
+            {/* Main Content Paragraphs & Clean Section Headings */}
             <div className="space-y-5 text-sm sm:text-base text-slate-700 dark:text-slate-300 leading-relaxed font-normal dark:font-light">
-              {readingArticle.content.map((p, idx) => (
-                <p key={idx}>{p}</p>
-              ))}
+              {readingArticle.content.map((p, idx) => {
+                const isShortHeading =
+                  p.length < 95 && !p.endsWith('.') && !p.endsWith('!') && !p.startsWith('•');
+                return isShortHeading ? (
+                  <h3
+                    key={idx}
+                    className="text-lg sm:text-xl font-serif font-bold text-slate-900 dark:text-[#f3d27a] pt-2"
+                  >
+                    {p}
+                  </h3>
+                ) : (
+                  <p key={idx} className="whitespace-pre-line">
+                    {p}
+                  </p>
+                );
+              })}
             </div>
 
             {/* Footer action */}

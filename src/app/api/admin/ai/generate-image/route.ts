@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import {
-  getDecryptedAiConfig,
-  requireAdminAuth,
-} from '@/lib/aiConfigHelper';
-import { GeneratedBlogDraft, generateAiImage } from '@/lib/aiProviders';
+import { requireAdminAuth } from '@/lib/aiConfigHelper';
+import { GeneratedBlogDraft } from '@/lib/aiProviders';
+import { generateCoverImageWithFailover } from '@/lib/editorialEngine';
 
 export const runtime = 'nodejs';
 
@@ -17,21 +15,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const config = await getDecryptedAiConfig();
-    if (!config) {
-      return NextResponse.json(
-        {
-          success: false,
-          needsSetup: true,
-          redirectTo: '/admin/ai',
-          message: 'Please configure your AI API key first.',
-        },
-        { status: 400 }
-      );
-    }
-
     const body = await req.json();
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : prompt;
+    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Networking & Trust';
     const aspectRatio = (['16:9', '1:1', '4:3', '9:16'].includes(body.aspectRatio)
       ? body.aspectRatio
       : '16:9') as '16:9' | '1:1' | '4:3' | '9:16';
@@ -47,28 +34,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await generateAiImage({
-      provider: config.provider,
-      apiKey: config.apiKey,
-      imageModel: config.imageModel,
-      customBaseUrl: config.customBaseUrl,
+    // 4-Tier Bulletproof Cover Artwork (Primary AI -> Backup AI -> Flux -> Openverse -> Custom SVG Banner)
+    const result = await generateCoverImageWithFailover({
       prompt,
+      title,
+      category,
       aspectRatio,
     });
-
-    // Auto-persist upgraded native image model (never overwrite with free fallback names)
-    if (
-      !result.usedFallback &&
-      result.modelUsed &&
-      result.modelUsed !== config.imageModel
-    ) {
-      await prisma.aiConfig
-        .update({
-          where: { id: 'default' },
-          data: { imageModel: result.modelUsed },
-        })
-        .catch(() => {});
-    }
 
     // If attaching directly to an existing AI blog draft message, update that message (and live Blog if published)
     if (messageId) {
@@ -96,7 +68,7 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        // If this draft was already published to /blogs, update the live Blog image immediately too!
+        // If this draft was already published to /blogs, update the live Blog image immediately too
         if (existing.publishedBlogId) {
           await prisma.blog
             .update({

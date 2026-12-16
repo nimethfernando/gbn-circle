@@ -74,6 +74,22 @@ export async function PATCH(
       }
     }
 
+    if (body.tags !== undefined) {
+      if (Array.isArray(body.tags)) {
+        updateData.tags = JSON.stringify(
+          body.tags.map((t: unknown) => String(t).trim()).filter(Boolean)
+        );
+      } else if (typeof body.tags === 'string') {
+        const list = body.tags
+          .split(',')
+          .map((t: string) => t.trim())
+          .filter(Boolean);
+        updateData.tags = list.length > 0 ? JSON.stringify(list) : null;
+      } else {
+        updateData.tags = null;
+      }
+    }
+
     const updatedBlog = await prisma.blog.update({
       where: { id },
       data: updateData,
