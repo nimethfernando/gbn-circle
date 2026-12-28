@@ -87,10 +87,12 @@ export async function PUT(req: NextRequest) {
     const body = await req.json();
     const enabled = Boolean(body.enabled);
     const mode = body.mode === 'daily' ? 'daily' : 'interval';
-    const intervalHours = Math.max(
-      1,
-      Math.min(168, Number(body.intervalHours) || 24)
-    );
+    const rawMinutes =
+      typeof body.intervalMinutes === 'number' && !isNaN(body.intervalMinutes)
+        ? body.intervalMinutes
+        : (Number(body.intervalHours) || 24) * 60;
+    const intervalMinutes = Math.max(5, Math.min(10080, Math.round(rawMinutes)));
+    const intervalHours = Math.max(1, Math.min(168, Math.round(intervalMinutes / 60)));
     const dailyTimes =
       typeof body.dailyTimes === 'string' && body.dailyTimes.trim()
         ? body.dailyTimes.trim()
@@ -120,6 +122,7 @@ export async function PUT(req: NextRequest) {
     const nextRunAt = enabled
       ? computeNextRunAt({
           mode,
+          intervalMinutes,
           intervalHours,
           dailyTimes,
           timezoneOffsetMin,
@@ -133,6 +136,7 @@ export async function PUT(req: NextRequest) {
         enabled,
         mode,
         intervalHours,
+        intervalMinutes,
         dailyTimes,
         timezoneOffsetMin,
         defaultCategory,
@@ -144,6 +148,7 @@ export async function PUT(req: NextRequest) {
         enabled,
         mode,
         intervalHours,
+        intervalMinutes,
         dailyTimes,
         timezoneOffsetMin,
         defaultCategory,

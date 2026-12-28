@@ -15,22 +15,37 @@ model PageContent {
 }
 
 model Blog {
-  id          String   @id @default(cuid())
+  id          String           @id @default(cuid())
   title       String
-  slug        String   @unique
-  excerpt     String   @db.Text
-  content     String   @db.LongText    // Full article body
-  takeaways   String?  @db.Text
-  tags        String?  @db.Text        // JSON array of SEO tags
-  image       String   @db.Text
-  category    String   @default("Networking & Trust")
-  readTime    String   @default("5 min read")
-  authorName  String   @default("GBN Executive Board")
-  authorRole  String   @default("Global Business Network Leadership")
-  published   Boolean  @default(true)
-  featured    Boolean  @default(false)
+  slug        String           @unique
+  excerpt     String           @db.Text
+  content     String           @db.LongText    // Full article body
+  takeaways   String?          @db.Text
+  tags        String?          @db.Text        // JSON array of SEO tags
+  faqItems    String?          @db.LongText    // JSON array of { question, answer } for Schema.org FAQPage JSON-LD
+  image       String           @db.Text
+  category    String           @default("Networking & Trust")
+  readTime    String           @default("5 min read")
+  authorName  String           @default("GBN Executive Board")
+  authorRole  String           @default("Global Business Network Leadership")
+  published   Boolean          @default(true)
+  featured    Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  newsUpdates BlogNewsUpdate[]
+}
+
+model BlogNewsUpdate {
+  id          String   @id @default(cuid())
+  blogId      String
+  blog        Blog     @relation(fields: [blogId], references: [id], onDelete: Cascade)
+  headline    String
+  source      String   @default("Market Wire")
+  url         String   @db.Text
+  publishedAt DateTime @default(now())
   createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+
+  @@index([blogId])
 }
 
 model Event {
@@ -121,22 +136,27 @@ model Member {
 }
 
 model AiConfig {
-  id                 String   @id @default("default")
-  provider           String   @default("gemini")
-  encryptedApiKey    String   @default("") @db.Text
-  keyHint            String   @default("")
-  textModel          String   @default("gemini-3.5-flash-lite")
-  imageModel         String   @default("gemini-3.1-flash-image")
-  customBaseUrl      String?  @db.Text
-  openaiEncryptedKey String?  @db.Text
-  openaiKeyHint      String   @default("")
-  openaiTextModel    String   @default("gpt-4o-mini")
-  openaiImageModel   String   @default("gpt-image-1")
-  geminiEncryptedKey String?  @db.Text
-  geminiKeyHint      String   @default("")
-  geminiTextModel    String   @default("gemini-3.5-flash-lite")
-  geminiImageModel   String   @default("gemini-3.1-flash-image")
-  updatedAt          DateTime @updatedAt
+  id                       String   @id @default("default")
+  provider                 String   @default("gemini")
+  encryptedApiKey          String   @default("") @db.Text
+  keyHint                  String   @default("")
+  textModel                String   @default("gemini-3.5-flash-lite")
+  imageModel               String   @default("gemini-3.1-flash-image")
+  customBaseUrl            String?  @db.Text
+  openaiEncryptedKey       String?  @db.Text
+  openaiKeyHint            String   @default("")
+  openaiTextModel          String   @default("gpt-4o-mini")
+  openaiImageModel         String   @default("gpt-image-1")
+  geminiEncryptedKey       String?  @db.Text
+  geminiKeyHint            String   @default("")
+  geminiTextModel          String   @default("gemini-3.5-flash-lite")
+  geminiImageModel         String   @default("gemini-3.1-flash-image")
+  finnhubEncryptedKey      String?  @db.Text
+  finnhubKeyHint           String   @default("")
+  alphaVantageEncryptedKey String?  @db.Text
+  alphaVantageKeyHint      String   @default("")
+  dynamicTokens            String?  @db.LongText
+  updatedAt                DateTime @updatedAt
 }
 
 model AiScheduleConfig {
@@ -144,6 +164,7 @@ model AiScheduleConfig {
   enabled           Boolean   @default(false)
   mode              String    @default("interval")
   intervalHours     Int       @default(24)
+  intervalMinutes   Int       @default(1440)
   dailyTimes        String    @default("09:00")
   timezoneOffsetMin Int       @default(330)
   defaultCategory   String    @default("Auto")

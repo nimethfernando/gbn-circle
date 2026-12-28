@@ -20,8 +20,20 @@ export interface FullAiConfig {
   gemini: ActiveAiConfig | null;
   custom: ActiveAiConfig | null;
   orderedProviders: ActiveAiConfig[];
+  finnhubApiKey: string | null;
+  finnhubKeyHint: string;
+  alphaVantageApiKey: string | null;
+  alphaVantageKeyHint: string;
+  dynamicTokens: Record<string, string>;
   updatedAt: Date | null;
 }
+
+export const DEFAULT_DYNAMIC_TOKENS: Record<string, string> = {
+  platform_name: 'GBN Circle',
+  headquarters: 'India, UAE & Georgia',
+  active_chapters: 'Mumbai, Delhi NCR, Dubai & Tbilisi',
+  founding_mission: 'High-Trust Global Executive Networking',
+};
 
 export async function requireAdminAuth(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -31,9 +43,18 @@ export async function requireAdminAuth(): Promise<boolean> {
   return Boolean(payload);
 }
 
+function safeDecrypt(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return decryptApiKey(raw);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Loads ALL configured AI provider credentials (OpenAI + Google Gemini + Custom)
- * ordered with the chosen Primary provider first and Backup provider second.
+ * Loads ALL configured AI & market data provider credentials (OpenAI + Gemini + Custom + Finnhub + Alpha Vantage)
+ * plus platform dynamic {{token}} settings.
  */
 export async function getFullAiConfig(): Promise<FullAiConfig> {
   const row = await prisma.aiConfig.findUnique({
@@ -47,6 +68,11 @@ export async function getFullAiConfig(): Promise<FullAiConfig> {
       gemini: null,
       custom: null,
       orderedProviders: [],
+      finnhubApiKey: null,
+      finnhubKeyHint: '',
+      alphaVantageApiKey: null,
+      alphaVantageKeyHint: '',
+      dynamicTokens: { ...DEFAULT_DYNAMIC_TOKENS },
       updatedAt: null,
     };
   }
@@ -55,60 +81,77 @@ export async function getFullAiConfig(): Promise<FullAiConfig> {
     row.provider === 'openai' || row.provider === 'custom' ? row.provider : 'gemini'
   ) as AiProviderType;
 
-  // Decrypt OpenAI slot (or legacy single key if provider === 'openai')
+  // Decrypt OpenAI slot
   let openai: ActiveAiConfig | null = null;
   const rawOpenaiEnc =
     row.openaiEncryptedKey ||
     (row.provider === 'openai' ? row.encryptedApiKey : null);
-  if (rawOpenaiEnc) {
-    const key = decryptApiKey(rawOpenaiEnc);
-    if (key) {
-      openai = {
-        provider: 'openai',
-        apiKey: key,
-        keyHint: row.openaiKeyHint || (row.provider === 'openai' ? row.keyHint : ''),
-        textModel: row.openaiTextModel || DEFAULT_MODELS.openai.defaultText,
-        imageModel: row.openaiImageModel || DEFAULT_MODELS.openai.defaultImage,
-        customBaseUrl: null,
-        updatedAt: row.updatedAt,
-      };
-    }
+  const openaiDec = safeDecrypt(rawOpenaiEnc);
+  if (openaiDec) {
+    openai = {
+      provider: 'openai',
+      apiKey: openaiDec,
+      keyHint: row.openaiKeyHint || (row.provider === 'openai' ? row.keyHint : ''),
+      textModel: row.openaiTextModel || DEFAULT_MODELS.openai.defaultText,
+      imageModel: row.openaiImageModel || DEFAULT_MODELS.openai.defaultImage,
+      customBaseUrl: null,
+      updatedAt: row.updatedAt,
+    };
   }
 
-  // Decrypt Gemini slot (or legacy single key if provider === 'gemini')
+  // Decrypt Gemini slot
   let gemini: ActiveAiConfig | null = null;
   const rawGeminiEnc =
     row.geminiEncryptedKey ||
     (row.provider === 'gemini' ? row.encryptedApiKey : null);
-  if (rawGeminiEnc) {
-    const key = decryptApiKey(rawGeminiEnc);
-    if (key) {
-      gemini = {
-        provider: 'gemini',
-        apiKey: key,
-        keyHint: row.geminiKeyHint || (row.provider === 'gemini' ? row.keyHint : ''),
-        textModel: row.geminiTextModel || row.textModel || DEFAULT_MODELS.gemini.defaultText,
-        imageModel: row.geminiImageModel || row.imageModel || DEFAULT_MODELS.gemini.defaultImage,
-        customBaseUrl: null,
-        updatedAt: row.updatedAt,
-      };
-    }
+  const geminiDec = safeDecrypt(rawGeminiEnc);
+  if (geminiDec) {
+    gemini = {
+      provider: 'gemini',
+      apiKey: geminiDec,
+      keyHint: row.geminiKeyHint || (row.provider === 'gemini' ? row.keyHint : ''),
+      textModel: row.geminiTextModel || row.textModel || DEFAULT_MODELS.gemini.defaultText,
+      imageModel: row.geminiImageModel || row.imageModel || DEFAULT_MODELS.gemini.defaultImage,
+      customBaseUrl: null,
+      updatedAt: row.updatedAt,
+    };
   }
 
   // Decrypt Custom slot
   let custom: ActiveAiConfig | null = null;
   if (row.provider === 'custom' && row.encryptedApiKey) {
-    const key = decryptApiKey(row.encryptedApiKey);
-    if (key) {
+    const customDec = safeDecrypt(row.encryptedApiKey);
+    if (customDec) {
       custom = {
         provider: 'custom',
-        apiKey: key,
+        apiKey: customDec,
         keyHint: row.keyHint,
         textModel: row.textModel || DEFAULT_MODELS.custom.defaultText,
         imageModel: row.imageModel || DEFAULT_MODELS.custom.defaultImage,
         customBaseUrl: row.customBaseUrl,
         updatedAt: row.updatedAt,
       };
+    }
+  }
+
+  // Market data providers (Finnhub & Alpha Vantage)
+  const finnhubApiKey = safeDecrypt(row.finnhubEncryptedKey);
+  const alphaVantageApiKey = safeDecrypt(row.alphaVantageEncryptedKey);
+
+  // Dynamic {{token}} variables
+  let parsedTokens: Record<string, string> = { ...DEFAULT_DYNAMIC_TOKENS };
+  if (row.dynamicTokens) {
+    try {
+      const json = JSON.parse(row.dynamicTokens) as Record<string, unknown>;
+      if (json && typeof json === 'object') {
+        for (const [k, v] of Object.entries(json)) {
+          if (k.trim() && v !== undefined && v !== null) {
+            parsedTokens[k.trim()] = String(v).trim();
+          }
+        }
+      }
+    } catch {
+      parsedTokens = { ...DEFAULT_DYNAMIC_TOKENS };
     }
   }
 
@@ -138,6 +181,11 @@ export async function getFullAiConfig(): Promise<FullAiConfig> {
     gemini,
     custom,
     orderedProviders,
+    finnhubApiKey,
+    finnhubKeyHint: row.finnhubKeyHint || '',
+    alphaVantageApiKey,
+    alphaVantageKeyHint: row.alphaVantageKeyHint || '',
+    dynamicTokens: parsedTokens,
     updatedAt: row.updatedAt,
   };
 }

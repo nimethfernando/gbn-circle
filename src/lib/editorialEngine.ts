@@ -19,8 +19,17 @@ export interface QaQuestionItem {
   detailedAnswer: string;
 }
 
+export interface FaqJsonLdItem {
+  question: string;
+  answer: string;
+}
+
 export interface EditorialBlogResult {
-  draft: GeneratedBlogDraft & { tags: string[]; image: string };
+  draft: GeneratedBlogDraft & {
+    tags: string[];
+    image: string;
+    faqItems?: FaqJsonLdItem[];
+  };
   assistantReply: string;
   providerUsed: string;
   modelUsed: string;
@@ -187,16 +196,18 @@ export async function getRecentBlogTitles(limit = 20): Promise<string[]> {
 }
 
 /**
- * Tier 4 Custom-Themed SVG Graphic Banner Fallback:
- * Generates a bespoke, text-free, watermark-free widescreen architectural graphic banner
- * uniquely seeded from the article's title and category, and persists it permanently in MariaDB.
+ * Builds deterministic, crisp, text-free widescreen SVG editorial artwork for any article/slug.
+ * Used both as Tier 4 cover fallback AND by GET /api/media/banner/[slug].
  */
-export async function generateThemedSvgBanner(
-  title: string,
-  category = 'Networking & Trust'
-): Promise<{ imageUrl: string; modelUsed: string; caption: string; usedFallback: boolean }> {
+export function buildThemedSvgMarkup(
+  seedTitle: string,
+  category = 'Networking & Trust',
+  deterministic = false
+): string {
   let hash = 0;
-  const seedStr = `${title}|${category}|${Date.now().toString().slice(-5)}`;
+  const seedStr = deterministic
+    ? `${seedTitle}|${category}`
+    : `${seedTitle}|${category}|${Date.now().toString().slice(-5)}`;
   for (let i = 0; i < seedStr.length; i++) {
     hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
   }
@@ -218,7 +229,6 @@ export async function generateThemedSvgBanner(
   const rOuter = rMain + 85;
   const angle = (hash % 35) - 17;
 
-  // Build crisp architectural grid + geometric orbital arcs (zero text, zero watermarks)
   const gridLines: string[] = [];
   for (let x = 80; x < 1280; x += 80) {
     gridLines.push(
@@ -231,7 +241,7 @@ export async function generateThemedSvgBanner(
     );
   }
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="${pal.bg1}"/>
@@ -269,6 +279,18 @@ export async function generateThemedSvgBanner(
     <circle cx="${cx1}" cy="${cy1}" r="5" fill="${pal.accent1}"/>
   </g>
 </svg>`;
+}
+
+/**
+ * Tier 4 Custom-Themed SVG Graphic Banner Fallback:
+ * Generates a bespoke, text-free, watermark-free widescreen architectural graphic banner
+ * uniquely seeded from the article's title and category, and persists it permanently in MariaDB.
+ */
+export async function generateThemedSvgBanner(
+  title: string,
+  category = 'Networking & Trust'
+): Promise<{ imageUrl: string; modelUsed: string; caption: string; usedFallback: boolean }> {
+  const svg = buildThemedSvgMarkup(title, category, false);
 
   const saved = await persistMediaAsset(
     Buffer.from(svg, 'utf8'),
@@ -797,8 +819,9 @@ Return ONLY valid JSON:
     }
   }
 
-  // Assemble clean, human-formatted Q&A sections (preserving exact admin-chosen order!)
+  // Assemble clean, human-formatted Q&A sections + structured FAQPage JSON-LD pairs
   const bodySections: string[] = [intro];
+  const faqItems: FaqJsonLdItem[] = [];
   items.forEach((item, idx) => {
     const q = sanitizeHumanProse(item.question, false);
     const shortAns = sanitizeHumanProse(item.shortAnswer, false);
@@ -808,6 +831,10 @@ Return ONLY valid JSON:
     if (detailAns && detailAns !== shortAns) {
       bodySections.push(detailAns);
     }
+    faqItems.push({
+      question: q,
+      answer: detailAns && detailAns !== shortAns ? `${shortAns} ${detailAns}` : shortAns,
+    });
   });
   bodySections.push('Key Executive Perspective');
   bodySections.push(conclusion);
@@ -840,6 +867,7 @@ Return ONLY valid JSON:
       content: cleanContent,
       takeaways,
       tags,
+      faqItems,
       category,
       readTime,
       authorName: 'GBN Executive Board',

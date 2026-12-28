@@ -86,11 +86,12 @@ async function main() {
       }
     }
 
-    // Safely add Blog.tags column if missing
+    // Safely add Blog.tags & Blog.faqItems columns if missing
     await ensureColumn('Blog', 'tags', 'TEXT NULL');
-    console.log('✓ Blog.tags column ready');
+    await ensureColumn('Blog', 'faqItems', 'LONGTEXT NULL');
+    console.log('✓ Blog.tags & Blog.faqItems columns ready');
 
-    // Safely add dual-AI key columns to AiConfig if missing
+    // Safely add dual-AI + market-data provider + dynamic tokens columns to AiConfig if missing
     await ensureColumn('AiConfig', 'openaiEncryptedKey', 'TEXT NULL');
     await ensureColumn('AiConfig', 'openaiKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
     await ensureColumn('AiConfig', 'openaiTextModel', "VARCHAR(191) NOT NULL DEFAULT 'gpt-4o-mini'");
@@ -99,6 +100,11 @@ async function main() {
     await ensureColumn('AiConfig', 'geminiKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
     await ensureColumn('AiConfig', 'geminiTextModel', "VARCHAR(191) NOT NULL DEFAULT 'gemini-3.5-flash-lite'");
     await ensureColumn('AiConfig', 'geminiImageModel', "VARCHAR(191) NOT NULL DEFAULT 'gemini-3.1-flash-image'");
+    await ensureColumn('AiConfig', 'finnhubEncryptedKey', 'TEXT NULL');
+    await ensureColumn('AiConfig', 'finnhubKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
+    await ensureColumn('AiConfig', 'alphaVantageEncryptedKey', 'TEXT NULL');
+    await ensureColumn('AiConfig', 'alphaVantageKeyHint', "VARCHAR(191) NOT NULL DEFAULT ''");
+    await ensureColumn('AiConfig', 'dynamicTokens', 'LONGTEXT NULL');
     // Backfill existing single-provider key into provider-specific slot seamlessly
     await conn.query(`
       UPDATE \`AiConfig\`
@@ -130,6 +136,7 @@ async function main() {
         \`enabled\` BOOLEAN NOT NULL DEFAULT false,
         \`mode\` VARCHAR(191) NOT NULL DEFAULT 'interval',
         \`intervalHours\` INT NOT NULL DEFAULT 24,
+        \`intervalMinutes\` INT NOT NULL DEFAULT 1440,
         \`dailyTimes\` VARCHAR(191) NOT NULL DEFAULT '09:00',
         \`timezoneOffsetMin\` INT NOT NULL DEFAULT 330,
         \`defaultCategory\` VARCHAR(191) NOT NULL DEFAULT 'Auto',
@@ -141,7 +148,26 @@ async function main() {
         PRIMARY KEY (\`id\`)
       ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
     `);
+    await ensureColumn('AiScheduleConfig', 'intervalMinutes', 'INT NOT NULL DEFAULT 1440');
     console.log('✓ AiScheduleConfig table ready');
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`BlogNewsUpdate\` (
+        \`id\` VARCHAR(191) NOT NULL,
+        \`blogId\` VARCHAR(191) NOT NULL,
+        \`headline\` VARCHAR(191) NOT NULL,
+        \`source\` VARCHAR(191) NOT NULL DEFAULT 'Market Wire',
+        \`url\` TEXT NOT NULL,
+        \`publishedAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        \`createdAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        INDEX \`BlogNewsUpdate_blogId_idx\` (\`blogId\`),
+        PRIMARY KEY (\`id\`),
+        CONSTRAINT \`BlogNewsUpdate_blogId_fkey\`
+          FOREIGN KEY (\`blogId\`) REFERENCES \`Blog\`(\`id\`)
+          ON DELETE CASCADE ON UPDATE CASCADE
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    `);
+    console.log('✓ BlogNewsUpdate table ready');
 
     await conn.query(`
       CREATE TABLE IF NOT EXISTS \`AiScheduledPost\` (

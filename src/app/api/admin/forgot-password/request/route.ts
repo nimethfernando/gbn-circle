@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: `A 6-digit verification code has been dispatched to ${ADMIN_PRIMARY_EMAIL}.`,
+      message: 'A 6-digit verification code has been dispatched to your registered administrator email.',
     });
   } catch (error) {
     console.error('Error in forgot-password/request:', error);

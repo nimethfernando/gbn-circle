@@ -30,6 +30,7 @@ import {
   Check,
   AlertCircle,
   PauseCircle,
+  Newspaper,
 } from 'lucide-react';
 import {
   BlogEditorDraft,
@@ -101,6 +102,7 @@ interface ScheduleConfigState {
   enabled: boolean;
   mode: 'interval' | 'daily';
   intervalHours: number;
+  intervalMinutes?: number;
   dailyTimes: string;
   timezoneOffsetMin: number;
   defaultCategory: string;
@@ -209,6 +211,7 @@ export function QuickPublishPanel({
             content: json.draft.content,
             takeawaysText: (json.draft.takeaways || []).join('\n'),
             tagsText: (json.draft.tags || []).join(', '),
+            faqItems: Array.isArray(json.draft.faqItems) ? json.draft.faqItems : undefined,
             category: json.draft.category || 'Networking & Trust',
             readTime: json.draft.readTime || '5 min read',
             authorName: json.draft.authorName || 'GBN Executive Board',
@@ -534,11 +537,11 @@ export function QuickPublishPanel({
                     <Edit3 size={13} className="text-[#c5a059]" /> Edit &amp; Preview
                   </button>
                   <Link
-                    href="/blogs"
+                    href={`/blogs/${lastResult.slug}`}
                     target="_blank"
                     className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow transition"
                   >
-                    View Live on /blogs <ExternalLink size={12} />
+                    Open Article Page <ExternalLink size={12} />
                   </Link>
                 </div>
               </div>
@@ -651,6 +654,7 @@ export function QaBuilderPanel({
             content: json.draft.content,
             takeawaysText: (json.draft.takeaways || []).join('\n'),
             tagsText: (json.draft.tags || []).join(', '),
+            faqItems: Array.isArray(json.draft.faqItems) ? json.draft.faqItems : undefined,
             category: json.draft.category || 'Networking & Trust',
             readTime: json.draft.readTime || '6 min read',
             authorName: json.draft.authorName || 'GBN Executive Board',
@@ -988,6 +992,7 @@ export function AutoSchedulerPanel({
     enabled: false,
     mode: 'interval',
     intervalHours: 24,
+    intervalMinutes: 1440,
     dailyTimes: '09:00',
     timezoneOffsetMin: 330,
     defaultCategory: 'Auto',
@@ -1214,7 +1219,7 @@ export function AutoSchedulerPanel({
                 : 'bg-slate-950 border-slate-800 text-slate-400'
             }`}
           >
-            Every N Hours
+            Fixed Interval (5–10080 min)
           </button>
           <button
             type="button"
@@ -1232,32 +1237,54 @@ export function AutoSchedulerPanel({
         {cfg.mode === 'interval' ? (
           <div>
             <label className="block text-slate-300 font-semibold mb-1.5">
-              Post Frequency (Every N Hours)
+              Post Interval in Minutes (5 min to 7 days / 10080 min — evaluated every 1 min by cron)
             </label>
-            <div className="flex flex-wrap gap-2 mb-2">
-              {[6, 12, 24, 48, 72].map((hrs) => (
-                <button
-                  key={hrs}
-                  type="button"
-                  onClick={() => setCfg((p) => ({ ...p, intervalHours: hrs }))}
-                  className={`px-2.5 py-1 rounded-lg border font-semibold ${
-                    cfg.intervalHours === hrs
-                      ? 'bg-[#c5a059] text-black border-[#c5a059]'
-                      : 'bg-slate-950 text-slate-300 border-slate-800'
-                  }`}
-                >
-                  Every {hrs}h
-                </button>
-              ))}
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {[
+                { label: '15m', mins: 15 },
+                { label: '30m', mins: 30 },
+                { label: '1h', mins: 60 },
+                { label: '6h', mins: 360 },
+                { label: '12h', mins: 720 },
+                { label: '24h', mins: 1440 },
+                { label: '72h', mins: 4320 },
+              ].map((preset) => {
+                const currentMins = cfg.intervalMinutes ?? cfg.intervalHours * 60;
+                return (
+                  <button
+                    key={preset.mins}
+                    type="button"
+                    onClick={() =>
+                      setCfg((p) => ({
+                        ...p,
+                        intervalMinutes: preset.mins,
+                        intervalHours: Math.max(1, Math.round(preset.mins / 60)),
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                      currentMins === preset.mins
+                        ? 'bg-[#c5a059] text-black border-[#c5a059]'
+                        : 'bg-slate-950 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
             <input
               type="number"
-              min={1}
-              max={168}
-              value={cfg.intervalHours}
-              onChange={(e) =>
-                setCfg((p) => ({ ...p, intervalHours: Number(e.target.value) || 24 }))
-              }
+              min={5}
+              max={10080}
+              value={cfg.intervalMinutes ?? cfg.intervalHours * 60}
+              onChange={(e) => {
+                const mins = Math.max(5, Math.min(10080, Number(e.target.value) || 60));
+                setCfg((p) => ({
+                  ...p,
+                  intervalMinutes: mins,
+                  intervalHours: Math.max(1, Math.round(mins / 60)),
+                }));
+              }}
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white outline-none"
             />
           </div>
@@ -1565,6 +1592,24 @@ export function BlogLibraryPanel({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT' | 'FEATURED'>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [syncingNews, setSyncingNews] = useState(false);
+
+  const handleSyncNewsNow = async () => {
+    setSyncingNews(true);
+    try {
+      const res = await fetch('/api/admin/ai/news-sync', { method: 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        onNotify('success', json.message || 'Live news wire synced!');
+      } else {
+        onNotify('error', json.message || 'News sync failed.');
+      }
+    } catch {
+      onNotify('error', 'Network error while syncing live news wire.');
+    } finally {
+      setSyncingNews(false);
+    }
+  };
 
   useEffect(() => {
     let ignore = false;
@@ -1717,15 +1762,32 @@ export function BlogLibraryPanel({
           ))}
         </div>
 
-        <div className="relative w-full md:w-72">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search library by title or topic..."
-            className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg pl-9 pr-3 py-2 text-xs text-white outline-none"
-          />
+        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+          <button
+            type="button"
+            disabled={syncingNews}
+            onClick={handleSyncNewsNow}
+            className="px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-[#c5a059]/40 text-[#f3d27a] text-xs font-semibold flex items-center gap-1.5 transition shrink-0 disabled:opacity-50"
+            title="Sync fresh Finnhub / Alpha Vantage / Business RSS headlines onto published articles"
+          >
+            {syncingNews ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <Newspaper size={13} />
+            )}
+            {syncingNews ? 'Syncing Wire...' : 'Sync News Wire'}
+          </button>
+
+          <div className="relative flex-1 md:w-64">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search library by title or topic..."
+              className="w-full bg-slate-950 border border-slate-800 focus:border-[#c5a059] rounded-lg pl-9 pr-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -1796,6 +1858,17 @@ export function BlogLibraryPanel({
                 >
                   <Star size={13} className={blog.featured ? 'fill-[#c5a059]' : ''} />
                 </button>
+
+                <a
+                  href={`/blogs/${blog.slug}${blog.published ? '' : '?preview=true'}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1"
+                  title={blog.published ? 'Open live SEO article page' : 'Open admin draft preview URL (?preview=true)'}
+                >
+                  <ExternalLink size={11} className="text-[#c5a059]" />
+                  {blog.published ? 'Page' : 'Draft URL'}
+                </a>
 
                 <button
                   type="button"

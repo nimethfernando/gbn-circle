@@ -34,6 +34,11 @@ export interface DualAiConfigState {
       imageModel: string;
     };
   };
+  marketProviders?: {
+    finnhub: { configured: boolean; keyHint: string };
+    alphaVantage: { configured: boolean; keyHint: string };
+  };
+  dynamicTokens?: Record<string, string>;
 }
 
 interface Props {
@@ -68,6 +73,13 @@ export default function DualAiKeysModal({
   const [geminiImageModel, setGeminiImageModel] = useState(
     config.providers.gemini.imageModel || 'gemini-3.1-flash-image'
   );
+  const [finnhubKey, setFinnhubKey] = useState('');
+  const [alphaVantageKey, setAlphaVantageKey] = useState('');
+  const [tokensText, setTokensText] = useState(() =>
+    Object.entries(config.dynamicTokens || {})
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n')
+  );
   const [saving, setSaving] = useState(false);
   const [removingProvider, setRemovingProvider] = useState<'openai' | 'gemini' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +89,16 @@ export default function DualAiKeysModal({
     setSaving(true);
     setError(null);
     try {
+      const parsedTokens: Record<string, string> = {};
+      for (const line of tokensText.split('\n')) {
+        const idx = line.indexOf('=');
+        if (idx > 0) {
+          const k = line.slice(0, idx).trim();
+          const v = line.slice(idx + 1).trim();
+          if (k && v) parsedTokens[k] = v;
+        }
+      }
+
       const res = await fetch('/api/admin/ai/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -89,6 +111,9 @@ export default function DualAiKeysModal({
           geminiApiKey: geminiKey.trim() || undefined,
           geminiTextModel: geminiTextModel.trim(),
           geminiImageModel: geminiImageModel.trim(),
+          finnhubApiKey: finnhubKey.trim() || undefined,
+          alphaVantageApiKey: alphaVantageKey.trim() || undefined,
+          dynamicTokens: parsedTokens,
         }),
       });
       const json = await res.json();
@@ -103,6 +128,8 @@ export default function DualAiKeysModal({
         activeProvider: json.activeProvider || 'built-in',
         backupProvider: json.backupProvider || null,
         providers: json.providers || config.providers,
+        marketProviders: json.marketProviders || config.marketProviders,
+        dynamicTokens: json.dynamicTokens || parsedTokens,
       });
       onNotify('success', json.message || 'AI provider keys updated!');
       onClose();
@@ -383,6 +410,71 @@ export default function DualAiKeysModal({
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Market Data Feeds (Finnhub + Alpha Vantage) & Dynamic {{token}} Variables */}
+          <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
+            <div>
+              <span className="font-bold text-sm text-white block">
+                Market News Wire Keys &amp; Dynamic {'{{token}}'} Variables (Optional)
+              </span>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Hourly news wire sync automatically uses global business RSS even without keys; add Finnhub or Alpha Vantage for enriched market feeds.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">
+                  Finnhub API Key{' '}
+                  {config.marketProviders?.finnhub?.configured && (
+                    <span className="text-emerald-400">
+                      ({config.marketProviders.finnhub.keyHint})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={finnhubKey}
+                  onChange={(e) => setFinnhubKey(e.target.value)}
+                  placeholder="Optional Finnhub token..."
+                  autoComplete="off"
+                  className="w-full bg-slate-900 border border-slate-800 focus:border-[#c5a059] rounded-lg px-2.5 py-2 text-white font-mono text-[11px] outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">
+                  Alpha Vantage API Key{' '}
+                  {config.marketProviders?.alphaVantage?.configured && (
+                    <span className="text-emerald-400">
+                      ({config.marketProviders.alphaVantage.keyHint})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={alphaVantageKey}
+                  onChange={(e) => setAlphaVantageKey(e.target.value)}
+                  placeholder="Optional Alpha Vantage key..."
+                  autoComplete="off"
+                  className="w-full bg-slate-900 border border-slate-800 focus:border-[#c5a059] rounded-lg px-2.5 py-2 text-white font-mono text-[11px] outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">
+                Dynamic {'{{token}}'} Platform Variables (one <code className="text-[#c5a059]">key=value</code> per line; built-in live tokens: <code className="text-slate-300">{'{{member_count}}'}</code>, <code className="text-slate-300">{'{{published_blogs}}'}</code>, <code className="text-slate-300">{'{{current_year}}'}</code>)
+              </label>
+              <textarea
+                rows={3}
+                value={tokensText}
+                onChange={(e) => setTokensText(e.target.value)}
+                placeholder={'platform_name=GBN Circle\nheadquarters=India, UAE & Georgia'}
+                className="w-full bg-slate-900 border border-slate-800 focus:border-[#c5a059] rounded-lg px-2.5 py-2 text-slate-200 font-mono text-[11px] outline-none"
+              />
             </div>
           </div>
 

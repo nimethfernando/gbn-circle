@@ -13,7 +13,7 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState('');
 
   // Forgot password state
-  const [resetEmail, setResetEmail] = useState('gbncircle@gmail.com');
+  const [resetEmail, setResetEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
@@ -161,8 +161,9 @@ export default function AdminLoginPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="gbncircle@gmail.com"
-                className="w-full bg-slate-950 border border-slate-800 rounded p-2.5 text-white focus:border-[#c5a059] outline-none"
+                placeholder="Enter admin email"
+                autoComplete="off"
+                className="w-full bg-slate-950 border border-slate-800 rounded p-2.5 text-white placeholder-slate-600 focus:border-[#c5a059] outline-none"
               />
             </div>
 
@@ -210,8 +211,9 @@ export default function AdminLoginPage() {
                 type="email"
                 value={resetEmail}
                 onChange={(e) => setResetEmail(e.target.value)}
-                placeholder="gbncircle@gmail.com"
-                className="w-full bg-slate-950 border border-slate-800 rounded p-2.5 text-white focus:border-[#c5a059] outline-none"
+                placeholder="Enter admin email"
+                autoComplete="off"
+                className="w-full bg-slate-950 border border-slate-800 rounded p-2.5 text-white placeholder-slate-600 focus:border-[#c5a059] outline-none"
               />
               <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
                 A 6-digit one-time verification code will be dispatched to this email.
@@ -256,7 +258,7 @@ export default function AdminLoginPage() {
                 className="w-full bg-slate-950 border border-slate-800 rounded p-2.5 text-white font-mono text-center tracking-[6px] text-base focus:border-[#c5a059] outline-none"
               />
               <p className="text-[10px] text-slate-500 mt-1 text-center">
-                Check inbox for gbncircle@gmail.com (valid for 10 minutes)
+                Check your registered administrator email inbox (valid for 10 minutes)
               </p>
             </div>
 

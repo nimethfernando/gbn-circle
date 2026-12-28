@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { maybeTriggerBackgroundScheduler } from '@/lib/aiScheduler';
+import {
+  getPlatformDynamicTokens,
+  interpolateDynamicTokens,
+} from '@/lib/tokenInterpolation';
 
 export async function GET(request: NextRequest) {
   try {
@@ -33,10 +37,17 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const blogs = await prisma.blog.findMany({
-      where,
-      orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
-    });
+    const [blogs, dynamicTokens] = await Promise.all([
+      prisma.blog.findMany({
+        where,
+        orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
+        include: {
+          _count: { select: { newsUpdates: true } },
+        },
+      }),
+      getPlatformDynamicTokens(),
+    ]);
+    const interp = (s: string) => interpolateDynamicTokens(s, dynamicTokens);
 
     const fallbackImages = [
       '/vision-wide-Dafp-BMf.jpg',
@@ -74,7 +85,8 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      const contentParagraphs = blog.content
+      const interpolatedContent = interp(blog.content);
+      const contentParagraphs = interpolatedContent
         .split('\n\n')
         .map((p) => p.trim())
         .filter(Boolean);
@@ -100,11 +112,15 @@ export async function GET(request: NextRequest) {
 
       return {
         ...blog,
+        title: interp(blog.title),
+        excerpt: interp(blog.excerpt),
+        content: interpolatedContent,
         image: safeImage,
         date: blog.createdAt ? blog.createdAt.toISOString() : new Date().toISOString(),
-        takeaways,
+        takeaways: takeaways.map((t) => interp(t)),
         tags,
         contentParagraphs,
+        newsUpdatesCount: blog._count?.newsUpdates || 0,
       };
     });
 

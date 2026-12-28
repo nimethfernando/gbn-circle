@@ -5,6 +5,7 @@ import {
   requireAdminAuth,
   getFullAiConfig,
 } from '@/lib/aiConfigHelper';
+import { clearDynamicTokenCache } from '@/lib/tokenInterpolation';
 import {
   AiProviderType,
   DEFAULT_MODELS,
@@ -55,6 +56,17 @@ function buildConfigResponse(full: Awaited<ReturnType<typeof getFullAiConfig>>) 
         customBaseUrl: full.custom?.customBaseUrl || '',
       },
     },
+    marketProviders: {
+      finnhub: {
+        configured: Boolean(full.finnhubApiKey),
+        keyHint: full.finnhubKeyHint,
+      },
+      alphaVantage: {
+        configured: Boolean(full.alphaVantageApiKey),
+        keyHint: full.alphaVantageKeyHint,
+      },
+    },
+    dynamicTokens: full.dynamicTokens,
     defaults: DEFAULT_MODELS,
   };
 }
@@ -177,6 +189,40 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Optional Finnhub, Alpha Vantage, and platform {{token}} variables
+      let finnhubEncryptedKey = existingRow?.finnhubEncryptedKey || null;
+      let finnhubKeyHint = existingRow?.finnhubKeyHint || '';
+      if (body.removeFinnhub) {
+        finnhubEncryptedKey = null;
+        finnhubKeyHint = '';
+      } else if (typeof body.finnhubApiKey === 'string' && body.finnhubApiKey.trim()) {
+        const clean = body.finnhubApiKey.trim();
+        finnhubEncryptedKey = encryptApiKey(clean);
+        finnhubKeyHint = maskApiKey(clean);
+      }
+
+      let alphaVantageEncryptedKey = existingRow?.alphaVantageEncryptedKey || null;
+      let alphaVantageKeyHint = existingRow?.alphaVantageKeyHint || '';
+      if (body.removeAlphaVantage) {
+        alphaVantageEncryptedKey = null;
+        alphaVantageKeyHint = '';
+      } else if (typeof body.alphaVantageApiKey === 'string' && body.alphaVantageApiKey.trim()) {
+        const clean = body.alphaVantageApiKey.trim();
+        alphaVantageEncryptedKey = encryptApiKey(clean);
+        alphaVantageKeyHint = maskApiKey(clean);
+      }
+
+      let dynamicTokensJson = existingRow?.dynamicTokens || null;
+      if (body.dynamicTokens && typeof body.dynamicTokens === 'object') {
+        const cleanedMap: Record<string, string> = {};
+        for (const [k, v] of Object.entries(body.dynamicTokens as Record<string, unknown>)) {
+          const cleanKey = k.replace(/[^a-zA-Z0-9_.-]/g, '').trim();
+          const cleanVal = String(v ?? '').trim();
+          if (cleanKey && cleanVal) cleanedMap[cleanKey] = cleanVal;
+        }
+        dynamicTokensJson = JSON.stringify(cleanedMap);
+      }
+
       // Mirror primary provider into legacy columns for seamless compatibility
       const mirrorEnc =
         primaryProvider === 'openai'
@@ -208,6 +254,11 @@ export async function POST(req: NextRequest) {
           geminiKeyHint,
           geminiTextModel,
           geminiImageModel,
+          finnhubEncryptedKey,
+          finnhubKeyHint,
+          alphaVantageEncryptedKey,
+          alphaVantageKeyHint,
+          dynamicTokens: dynamicTokensJson,
         },
         update: {
           provider: primaryProvider,
@@ -223,8 +274,14 @@ export async function POST(req: NextRequest) {
           geminiKeyHint,
           geminiTextModel,
           geminiImageModel,
+          finnhubEncryptedKey,
+          finnhubKeyHint,
+          alphaVantageEncryptedKey,
+          alphaVantageKeyHint,
+          dynamicTokens: dynamicTokensJson,
         },
       });
+      clearDynamicTokenCache();
 
       const updatedFull = await getFullAiConfig();
       return NextResponse.json({

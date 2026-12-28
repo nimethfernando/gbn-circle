@@ -22,7 +22,8 @@ export const DEFAULT_RECURRING_TOPICS = [
  */
 export function computeNextRunAt(params: {
   mode: string;
-  intervalHours: number;
+  intervalMinutes?: number;
+  intervalHours?: number;
   dailyTimes: string;
   timezoneOffsetMin: number;
   fromDate?: Date;
@@ -73,8 +74,13 @@ export function computeNextRunAt(params: {
     }
   }
 
-  const hours = Math.max(1, Math.min(168, Number(params.intervalHours) || 24));
-  return new Date(now.getTime() + hours * 60 * 60 * 1000);
+  // Supports full 5 to 10080 minutes (5 min up to 7 days)
+  const rawMinutes =
+    params.intervalMinutes && params.intervalMinutes > 0
+      ? params.intervalMinutes
+      : (params.intervalHours || 24) * 60;
+  const clampedMinutes = Math.max(5, Math.min(10080, Math.round(rawMinutes)));
+  return new Date(now.getTime() + clampedMinutes * 60 * 1000);
 }
 
 let lastAutoTickMs = 0;
@@ -200,6 +206,7 @@ export async function runDueScheduledPosts(options?: {
       if (isRecurringDue && schedCfg) {
         const nextRunAt = computeNextRunAt({
           mode: schedCfg.mode,
+          intervalMinutes: schedCfg.intervalMinutes,
           intervalHours: schedCfg.intervalHours,
           dailyTimes: schedCfg.dailyTimes,
           timezoneOffsetMin: schedCfg.timezoneOffsetMin,

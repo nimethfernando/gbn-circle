@@ -70,6 +70,10 @@ export async function POST(req: NextRequest) {
         content: result.draft.content,
         takeaways: JSON.stringify(result.draft.takeaways),
         tags: JSON.stringify(result.draft.tags),
+        faqItems:
+          result.draft.faqItems && result.draft.faqItems.length > 0
+            ? JSON.stringify(result.draft.faqItems)
+            : null,
         image: result.draft.image,
         category: result.draft.category,
         readTime: result.draft.readTime,

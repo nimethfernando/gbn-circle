@@ -487,12 +487,12 @@ export default function BlogsPage() {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => setReadingArticle(featuredArticle)}
+                  <Link
+                    href={`/blogs/${featuredArticle.slug}`}
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-xs uppercase tracking-wider rounded-lg transition-all shadow-sm hover:scale-[1.02] cursor-pointer"
                   >
                     Read Article <ArrowRight size={13} />
-                  </button>
+                  </Link>
                 </div>
               </div>
             </div>
@@ -557,9 +557,11 @@ export default function BlogsPage() {
                       </span>
                     </div>
 
-                    <h4 className="text-lg font-serif font-bold text-slate-900 dark:text-white group-hover:text-[#b38838] dark:group-hover:text-[#c5a059] transition-colors line-clamp-2 leading-snug">
-                      {art.title}
-                    </h4>
+                    <Link href={`/blogs/${art.slug}`}>
+                      <h4 className="text-lg font-serif font-bold text-slate-900 dark:text-white group-hover:text-[#b38838] dark:group-hover:text-[#c5a059] transition-colors line-clamp-2 leading-snug">
+                        {art.title}
+                      </h4>
+                    </Link>
 
                     <p className="text-slate-600 dark:text-slate-400 text-xs mt-3 line-clamp-3 leading-relaxed font-normal dark:font-light">
                       {art.excerpt}
@@ -577,12 +579,12 @@ export default function BlogsPage() {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => setReadingArticle(art)}
+                  <Link
+                    href={`/blogs/${art.slug}`}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#c5a059] hover:bg-[#d4af37] text-black font-bold text-xs uppercase tracking-wider rounded-lg transition-all shadow-sm hover:scale-[1.02] cursor-pointer shrink-0"
                   >
                     Read Article <ArrowRight size={13} />
-                  </button>
+                  </Link>
                 </div>
               </div>
             ))}

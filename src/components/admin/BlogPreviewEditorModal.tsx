@@ -16,6 +16,7 @@ import {
   Globe,
   EyeOff,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 
 export const EDITOR_BLOG_CATEGORIES = [
@@ -38,6 +39,7 @@ export interface BlogEditorDraft {
   content: string;
   takeawaysText: string;
   tagsText: string;
+  faqItems?: Array<{ question: string; answer: string }>;
   category: string;
   readTime: string;
   authorName: string;
@@ -184,6 +186,7 @@ export default function BlogPreviewEditorModal({
           content: draft.content,
           takeaways: takeawaysList,
           tags: tagsList,
+          faqItems: draft.faqItems,
           image: draft.image,
           imagePrompt: draft.imagePrompt,
           category: draft.category,
@@ -301,9 +304,22 @@ export default function BlogPreviewEditorModal({
             </button>
           </div>
 
-          <span className="text-[11px] font-mono text-slate-400 truncate max-w-xs">
-            /blogs/{draft.slug || 'auto-generated-url'}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] font-mono text-slate-400 truncate max-w-xs">
+              /blogs/{draft.slug || 'auto-generated-url'}
+            </span>
+            {draft.blogId && draft.slug && (
+              <a
+                href={`/blogs/${draft.slug}${draft.published ? '' : '?preview=true'}`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-[#f3d27a] flex items-center gap-1 shrink-0"
+              >
+                {draft.published ? 'Open Live URL' : 'Open Draft ?preview=true'}
+                <ExternalLink size={10} />
+              </a>
+            )}
+          </div>
         </div>
 
         {/* Scrollable Content Body */}

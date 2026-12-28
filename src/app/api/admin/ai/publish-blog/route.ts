@@ -32,6 +32,7 @@ export async function POST(req: NextRequest) {
       content,
       takeaways,
       tags,
+      faqItems,
       image,
       imagePrompt,
       category = 'Networking & Trust',
@@ -108,6 +109,19 @@ export async function POST(req: NextRequest) {
       finalImage = generated.imageUrl;
     }
 
+    let formattedFaqItems: string | null = null;
+    if (Array.isArray(faqItems) && faqItems.length > 0) {
+      const cleanedFaqs = faqItems
+        .filter((f: { question?: string; answer?: string }) => f?.question && f?.answer)
+        .map((f: { question: string; answer: string }) => ({
+          question: sanitizeHumanProse(String(f.question), false),
+          answer: sanitizeHumanProse(String(f.answer), true),
+        }));
+      if (cleanedFaqs.length > 0) {
+        formattedFaqItems = JSON.stringify(cleanedFaqs);
+      }
+    }
+
     const blogPayload = {
       title: cleanedTitle,
       slug: uniqueSlug,
@@ -115,6 +129,7 @@ export async function POST(req: NextRequest) {
       content: cleanedContent,
       takeaways: formattedTakeaways,
       tags: JSON.stringify(finalTags),
+      ...(formattedFaqItems !== null ? { faqItems: formattedFaqItems } : {}),
       image: finalImage,
       category: cleanedCategory,
       readTime: computedReadTime,

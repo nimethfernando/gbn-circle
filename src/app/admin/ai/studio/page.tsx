@@ -329,6 +329,8 @@ export default function AdminAiStudioPage() {
                 openai: cfgJson.providers.openai,
                 gemini: cfgJson.providers.gemini,
               },
+              marketProviders: cfgJson.marketProviders,
+              dynamicTokens: cfgJson.dynamicTokens,
             });
           }
         }
